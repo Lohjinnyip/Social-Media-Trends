@@ -155,5 +155,5 @@ public/               Dashboard (vanilla JS, no build step)
 
 - `GET /api/state`: current snapshot (videos, sounds, hashtags, news, source status).
 - `GET /api/stream`: Server-Sent Events. Emits `state` whenever anything changes.
-- `POST /api/refresh/:source`: `news`, `searchTrends`, `youtube`, `tiktok`, `instagram`, `facebook`, `tiktokTrends` or `all`.
+- `POST /api/refresh/:source`: `news`, `searchTrends`, `youtube`, `tiktok`, `instagram`, `facebook`, `tiktokTrends` or `all`. Send `{"password": "..."}` as JSON when `REFRESH_PASSWORD` is set. On a public host (Render, or `NODE_ENV=production`) this is off until it is set.
 - `GET /api/media?url=`: relays TikTok/Instagram/Facebook CDN thumbnails and audio, which block hotlinking. Restricted to those CDN hosts only.

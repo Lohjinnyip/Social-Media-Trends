@@ -392,11 +392,42 @@ let searchTimer;
 $('#jobSearch').addEventListener('input', (e) => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { jobSearch = e.target.value; state && renderJobs(); }, 150); });
 
 async function triggerRefresh(source) {
-  const r = await fetch(`/api/refresh/${source}`, { method: 'POST' }).then((r) => r.json()).catch(() => null);
+  const send = () => fetch(`/api/refresh/${source}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: refreshPassword }),
+  }).then(async (res) => ({ status: res.status, ...(await res.json()) })).catch(() => null);
+
+  let r = await send();
+  while (r?.status === 401) {
+    const error = refreshPassword ? r.error : '';
+    refreshPassword = '';
+    const entered = await askPassword(error);
+    if (!entered) return;
+    refreshPassword = entered;
+    r = await send();
+  }
   if (!r) return toast('Could not reach server');
+  if (r.error) return toast(r.error);
   if (r.started?.length) toast(`Refreshing ${r.started.map((s) => LABEL[s]).join(', ')}…`);
   else toast('Already up to date. Paid sources can be refreshed manually every 2 min.');
 }
+// Kept in memory only, so it is asked for once per page load.
+let refreshPassword = '';
+function askPassword(error) {
+  const dlg = $('#pwDialog');
+  if (dlg.open) return Promise.resolve('');
+  const input = $('#pwInput');
+  input.value = '';
+  $('#pwError').textContent = error;
+  dlg.returnValue = '';
+  dlg.showModal();
+  return new Promise((resolve) => {
+    dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok' ? input.value.trim() : ''), { once: true });
+  });
+}
+$('#pwCancel').addEventListener('click', () => $('#pwDialog').close());
+
 $('#refreshAll').addEventListener('click', () => triggerRefresh('all'));
 for (const el of [$('#status'), $('#jobStatus')]) {
   el.addEventListener('click', (e) => {

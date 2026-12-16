@@ -11,6 +11,10 @@ const bool = (v, fallback) => (v == null || v === '' ? fallback : /^(1|true|yes|
 export const config = {
   port: num(env.PORT, 3000),
 
+  // Manual refresh needs this password. On a public host with none set, manual refresh is off.
+  refreshPassword: env.REFRESH_PASSWORD?.trim() || '',
+  hosted: !!env.RENDER || env.NODE_ENV === 'production',
+
   refresh: {
     newsMs: num(env.NEWS_REFRESH_MINUTES, 3) * 60_000,
     socialMs: num(env.SOCIAL_REFRESH_MINUTES, 720) * 60_000,

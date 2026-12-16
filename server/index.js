@@ -1,6 +1,7 @@
 import express from 'express';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { Readable } from 'node:stream';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -222,7 +223,30 @@ app.get('/api/stream', (req, res) => {
   });
 });
 
-app.post('/api/refresh/:source', (req, res) => {
+// Manual refreshes spend API quota or money, so they need REFRESH_PASSWORD.
+// Wrong guesses are counted across all visitors, since client IPs can be spoofed.
+const MAX_BAD_PASSWORDS = 20;
+const BAD_PASSWORD_WINDOW_MS = 15 * 60_000;
+let badPasswords = { count: 0, since: 0 };
+const sha256 = (s) => createHash('sha256').update(s).digest();
+
+function requireRefreshPassword(req, res, next) {
+  if (!config.refreshPassword) {
+    if (!config.hosted) return next();
+    return res.status(403).json({ error: 'Manual refresh is off. Set REFRESH_PASSWORD on the server to turn it on.' });
+  }
+  if (Date.now() - badPasswords.since > BAD_PASSWORD_WINDOW_MS) badPasswords = { count: 0, since: Date.now() };
+  if (badPasswords.count >= MAX_BAD_PASSWORDS) {
+    return res.status(429).json({ error: 'Too many wrong passwords. Try again in 15 minutes.' });
+  }
+  const given = req.body?.password;
+  if (typeof given !== 'string' || !given) return res.status(401).json({ error: 'Password needed' });
+  if (timingSafeEqual(sha256(given.trim()), sha256(config.refreshPassword))) return next();
+  badPasswords.count += 1;
+  res.status(401).json({ error: 'Wrong password' });
+}
+
+app.post('/api/refresh/:source', express.json({ limit: '1kb' }), requireRefreshPassword, (req, res) => {
   const names = req.params.source === 'all' ? Object.keys(SOURCES) : [req.params.source];
   const started = [];
   const skipped = [];

@@ -126,6 +126,18 @@
     </main>
   </div>
 
+  <dialog id="pwDialog" class="pw" aria-labelledby="pwLabel">
+    <form method="dialog">
+      <label id="pwLabel" for="pwInput">Refresh password</label>
+      <input id="pwInput" type="password" autocomplete="current-password" required>
+      <p id="pwError" role="alert"></p>
+      <div class="pw-actions">
+        <button type="button" id="pwCancel" class="btn">Cancel</button>
+        <button value="ok" class="btn">Refresh</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <audio id="player" preload="none"></audio>
   <script src="app.js" type="module"></script>

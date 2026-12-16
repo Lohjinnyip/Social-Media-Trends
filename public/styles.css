@@ -180,6 +180,12 @@ select { background: var(--panel-2); border: 1px solid var(--line); border-radiu
 .skeleton { background: linear-gradient(90deg, var(--panel-2), var(--line), var(--panel-2)); background-size: 200% 100%; animation: shimmer 1.3s infinite; border-radius: 12px; aspect-ratio: 9 / 15; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 
+dialog.pw { margin: auto; width: min(320px, 90vw); padding: 20px; border: 1px solid; border-radius: 12px; background: var(--bg); color: var(--text); }
+dialog.pw::backdrop { background: rgba(0, 0, 0, .5); }
+dialog.pw label { font-weight: 600; }
+dialog.pw input { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px 10px; font: inherit; color: inherit; background: transparent; border: 1px solid; border-radius: 8px; }
+dialog.pw p { min-height: 1.3em; margin: 6px 0; font-size: 13px; }
+.pw-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translate(-50%, 30px); opacity: 0; transition: .25s; background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-weight: 600; font-size: 13px; pointer-events: none; z-index: 20; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
