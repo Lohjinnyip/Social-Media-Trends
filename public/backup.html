@@ -29,6 +29,8 @@
     a { color: inherit; }
     a.open { white-space: nowrap; }
     .empty { color: var(--muted); padding: 16px 0; }
+    .pick { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 14px; }
+    .pick select { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; font: inherit; font-weight: 600; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -36,6 +38,9 @@
     <div class="top">
       <h1>📦 Saved TikTok imports</h1>
       <div class="row">
+        <label class="pick" id="pickWrap" hidden>Pulled on
+          <select id="day"></select>
+        </label>
         <button class="btn" id="download" disabled>⬇ Download (JSON)</button>
         <a class="btn" href="/">Open dashboard →</a>
       </div>

@@ -56,6 +56,18 @@ const LISTS = {
 let data = null;
 let current = null;
 
+const MY = 'Asia/Kuala_Lumpur';
+const dayOf = (d) => d.toLocaleDateString('en-CA', { timeZone: MY });
+// "Today · 17 Dec 2026", "Yesterday · 16 Dec 2026", "Tue, 15 Dec 2026".
+const niceDay = (day) => new Date(`${day}T12:00:00+08:00`).toLocaleDateString('en-MY', { timeZone: MY, day: 'numeric', month: 'short', year: 'numeric' });
+function dayLabel(day) {
+  const date = new Date(`${day}T12:00:00+08:00`);
+  const nice = niceDay(day);
+  if (day === dayOf(new Date())) return `Today · ${nice}`;
+  if (day === dayOf(new Date(Date.now() - 864e5))) return `Yesterday · ${nice}`;
+  return date.toLocaleDateString('en-MY', { timeZone: MY, weekday: 'short' }) + ', ' + nice;
+}
+
 function showList(type) {
   current = type;
   const list = data.lists[type];
@@ -68,20 +80,31 @@ function showList(type) {
   }</tbody></table>`;
 }
 
-async function load() {
+async function load(day = '') {
+  $('#table').style.opacity = '.4';
   try {
-    data = await fetch('/api/import/backup').then((r) => r.json());
+    data = await fetch(`/api/import/backup${day ? `?day=${encodeURIComponent(day)}` : ''}`).then((r) => r.json());
+    $('#table').style.opacity = '';
   } catch {
+    $('#table').style.opacity = '';
     $('#title').textContent = 'Could not reach the dashboard';
     $('#title').className = 'err-title';
     return;
   }
   const types = Object.keys(LISTS).filter((t) => data.lists?.[t]);
   const fromGist = data.source === 'gist';
-  $('#title').textContent = fromGist ? '✓ Your imports are backed up' : data.error ? '⚠ Could not read the backup' : data.status === 'off' ? 'No backup set up' : 'No backup saved yet';
-  $('#title').className = fromGist ? 'ok-title' : data.error ? 'err-title' : '';
-  $('#msg').textContent = fromGist
-    ? `Saved in your private GitHub Gist, last saved ${when(data.savedAt)}. Every click of "Send to Social Pulse" updates it, and the dashboard reloads it after a restart.`
+  // One entry per day with a save; the newest is the latest data.
+  const days = data.days || [];
+  $('#pickWrap').hidden = days.length < 1;
+  $('#day').innerHTML = days.map((d, i) => `<option value="${esc(d.day)}">${esc(dayLabel(d.day))}${i === 0 ? ' (latest)' : ''}</option>`).join('');
+  if (data.day) $('#day').value = data.day;
+  const past = fromGist && days.length && data.day !== days[0].day;
+  $('#title').textContent = past ? `📅 ${dayLabel(data.day)}` : fromGist ? '✓ Your imports are backed up' : data.error ? '⚠ Could not read the backup' : data.status === 'off' ? 'No backup set up' : 'No backup saved yet';
+  $('#title').className = past ? '' : fromGist ? 'ok-title' : data.error ? 'err-title' : '';
+  $('#msg').textContent = past
+    ? `Showing your data as it was at the end of ${niceDay(data.day)} (last saved ${when(data.savedAt)}). Each list shows when it was imported. Pick the newest date to see the latest.`
+    : fromGist
+    ? `Saved in your private GitHub Gist, last saved ${when(data.savedAt)}. Every click of "Send to Social Pulse" updates it, and the dashboard reloads it after a restart. Use "Pulled on" to see an earlier day.`
     : data.error
       ? `${data.error} Showing what this dashboard has instead.`
       : data.status === 'off'
@@ -89,6 +112,9 @@ async function load() {
         : data.note || '';
   if (!types.length) {
     $('#listsPanel').hidden = false;
+    $('#tabs').innerHTML = '';
+    $('#meta').textContent = '';
+    $('#download').disabled = true;
     $('#table').innerHTML = '<div class="empty">Nothing imported yet. Use the "Send to Social Pulse" bookmark on a TikTok trends page.</div>';
     return;
   }
@@ -102,9 +128,10 @@ $('#tabs').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-type]');
   if (b) showList(b.dataset.type);
 });
+$('#day').addEventListener('change', (e) => load(e.target.value));
 $('#download').addEventListener('click', () => {
   const blob = new Blob([JSON.stringify(data.lists, null, 2)], { type: 'application/json' });
-  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `tiktok-import-${new Date().toISOString().slice(0, 10)}.json` });
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `tiktok-import-${data.day || dayOf(new Date())}.json` });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });

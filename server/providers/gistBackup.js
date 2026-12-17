@@ -10,6 +10,8 @@ const DESCRIPTION = 'Social Pulse: TikTok imports (backup kept by the dashboard)
 export function createGistBackup({ token, gistId } = {}) {
   if (!token) return null;
   let id = gistId || null;
+  // Old versions never change, so each is fetched once.
+  const revisions = new Map();
   const call = async (method, url, body) => {
     const res = await fetch(url.startsWith('http') ? url : API + url, {
       method,
@@ -52,6 +54,30 @@ export function createGistBackup({ token, gistId } = {}) {
       // Files over ~1 MB come back truncated; read those from their raw address.
       const text = f.truncated ? await (await call('GET', f.raw_url)).text() : f.content;
       return { state: JSON.parse(text || '{}'), savedAt: gist.updated_at };
+    },
+    /** Every saved version of the backup, newest first: [{ version, savedAt }]. GitHub keeps one per save. */
+    async history() {
+      if (!(await findGist())) return [];
+      const out = [];
+      for (let page = 1; page <= 5; page++) {
+        const list = await (await call('GET', `/gists/${id}/commits?per_page=100&page=${page}`)).json();
+        out.push(...list.map((c) => ({ version: c.version, savedAt: c.committed_at })));
+        if (list.length < 100) break;
+      }
+      return out;
+    },
+    /** The imports as they were in one saved version. */
+    async revision(version) {
+      if (!/^[0-9a-f]{40}$/.test(version)) throw new Error('Unknown version');
+      if (!revisions.has(version)) {
+        if (!(await findGist())) return null;
+        const gist = await (await call('GET', `/gists/${id}/${version}`)).json();
+        const f = gist.files?.[FILE];
+        const text = !f ? '{}' : f.truncated ? await (await call('GET', f.raw_url)).text() : f.content;
+        if (revisions.size >= 40) revisions.delete(revisions.keys().next().value);
+        revisions.set(version, JSON.parse(text || '{}'));
+      }
+      return revisions.get(version);
     },
     async save(state) {
       const files = { [FILE]: { content: JSON.stringify(state) } };

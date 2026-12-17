@@ -340,19 +340,36 @@ app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPas
 
 // What the backup gist holds, for the Backup page (public/backup.html). Read-only, and without the raw
 // capture. Cached briefly so page visits don't spend GitHub's rate limit.
+// ?day=YYYY-MM-DD shows the backup as it was at the end of that day (Malaysia time), from the gist's history.
 let backupView = null;
-app.get('/api/import/backup', async (_req, res) => {
-  const lists = (st) => Object.fromEntries(IMPORT_TYPES.filter((t) => st?.[t]?.items?.length).map((t) => {
-    const { items, importedAt, region, period, pageUrl } = st[t];
-    return [t, { items, importedAt, region, period, pageUrl }];
-  }));
-  const local = { source: 'local', status: imports.backupStatus(), lists: lists(imports.get()) };
+const myDay = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
+app.get('/api/import/backup', async (req, res) => {
+  const lists = (st) => {
+    st = { ...st };
+    // Versions saved before topics existed hold the TikTok One list under hashtags.
+    if (st.hashtags && !st.topics && /user-insight/i.test(st.hashtags.pageUrl || '')) [st.topics, st.hashtags] = [st.hashtags, undefined];
+    return Object.fromEntries(IMPORT_TYPES.filter((t) => st?.[t]?.items?.length).map((t) => {
+      const { items, importedAt, region, period, pageUrl } = st[t];
+      return [t, { items, importedAt, region, period, pageUrl }];
+    }));
+  };
+  const local = { source: 'local', status: imports.backupStatus(), days: [], lists: lists(imports.get()) };
   if (!backup) return res.json(local);
   try {
-    if (!backupView || Date.now() - backupView.at > 30_000) backupView = { at: Date.now(), info: await backup.info() };
-    const { info } = backupView;
+    if (!backupView || Date.now() - backupView.at > 30_000) {
+      const [info, history] = await Promise.all([backup.info(), backup.history()]);
+      // The last save of each day, newest day first.
+      const days = [];
+      for (const h of history) if (!days.some((d) => d.day === myDay(h.savedAt))) days.push({ day: myDay(h.savedAt), ...h });
+      backupView = { at: Date.now(), info, days };
+    }
+    const { info, days } = backupView;
     if (!info) return res.json({ ...local, note: 'No backup saved yet. It is made on the next import.' });
-    res.json({ source: 'gist', status: imports.backupStatus(), savedAt: info.savedAt, lists: lists(info.state) });
+    const want = /^d{4}-d{2}-d{2}$/.test(req.query.day || '') ? days.find((d) => d.day === req.query.day) : null;
+    if (want && want !== days[0]) {
+      return res.json({ source: 'gist', status: imports.backupStatus(), day: want.day, savedAt: want.savedAt, days, lists: lists(await backup.revision(want.version)) });
+    }
+    res.json({ source: 'gist', status: imports.backupStatus(), day: days[0]?.day || null, savedAt: info.savedAt, days, lists: lists(info.state) });
   } catch (e) {
     res.json({ ...local, error: `Could not read the backup: ${e.message}` });
   }
