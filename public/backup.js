@@ -61,7 +61,7 @@ const clock = (iso) => new Date(iso).toLocaleTimeString('en-MY', { timeZone: 'As
 // else its time. Pulls from bookmarks older than version 4 have no filters.
 function pullNames(pulls) {
   const differs = (f) => !pulls.every((p) => (p.filters || []).includes(f));
-  return new Map(pulls.map((p, i) => [p.at, (p.filters || []).filter(differs).slice(0, 2).join(' · ') || `Pull ${i + 1} · ${clock(p.at)}`]));
+  return new Map(pulls.map((p, i) => [p.at, (p.tag && `🏷 ${p.tag}`) || (p.filters || []).filter(differs).slice(0, 2).join(' · ') || `Pull ${i + 1} · ${clock(p.at)}`]));
 }
 
 const MY = 'Asia/Kuala_Lumpur';

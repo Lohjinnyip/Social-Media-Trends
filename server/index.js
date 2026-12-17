@@ -15,7 +15,7 @@ import { fetchSearchTrends } from './providers/searchTrends.js';
 import { JOB_SOURCES, JOB_FETCHERS, jobSourceStatus, mergeJobs } from './providers/jobs.js';
 import { costSummary } from './cost.js';
 import { createGistBackup } from './providers/gistBackup.js';
-import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLikeVideos, IMPORT_TYPES, BOOKMARK_VERSION, myDay } from './providers/tiktokImport.js';
+import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLikeVideos, IMPORT_TYPES, BOOKMARK_VERSION, myDay, tagOf, cleanTag, CATEGORIES } from './providers/tiktokImport.js';
 import { scoreVideo } from './providers/util.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -184,7 +184,15 @@ function aggregateHashtags() {
 
 function importedVideos() {
   const have = new Set(videosOf('tiktok').map((v) => v.id));
-  return imported('videos').filter((v) => !have.has(v.id)).map((v) => scoreVideo({ ...v, stats: { ...v.stats } }));
+  // The same video can be in two tags' pulls: show it once, carrying all its tags.
+  const byId = new Map();
+  for (const v of imported('videos')) {
+    if (have.has(v.id)) continue;
+    const seen = byId.get(v.id);
+    if (seen) { if (v.tag && !seen.tags.includes(v.tag)) seen.tags.push(v.tag); continue; }
+    byId.set(v.id, scoreVideo({ ...v, stats: { ...v.stats }, tags: v.tag ? [v.tag] : [] }));
+  }
+  return [...byId.values()];
 }
 
 function snapshot() {
@@ -217,7 +225,10 @@ function snapshot() {
       // When each Creative Center list was last imported, and for which region/period.
       imports: Object.fromEntries(IMPORT_TYPES.filter((t) => imports.get()[t]).map((t) => {
         const { importedAt, region, period, items, pulls } = imports.get()[t];
-        return [t, { importedAt, region, period, count: items.length, pulls: pulls?.length || 1 }];
+        // Each tag's newest pull, newest first, for the dashboard's tag buttons.
+        const tags = [];
+        for (const p of [...(pulls || [])].reverse()) if (p.tag && !tags.some((x) => x.tag === p.tag)) tags.push({ tag: p.tag, at: p.at });
+        return [t, { importedAt, region, period, count: items.length, pulls: pulls?.length || 1, tags }];
       })),
     },
     sounds: aggregateSounds(),
@@ -316,26 +327,52 @@ app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPas
     return res.status(422).json({ needsType: true, type: 'hashtags', error: `This list only has names and view counts, with no ${type === 'videos' ? 'video clips' : 'audio or covers'}, so it can't be saved as ${type}. It looks like a hashtag or topic list: save it as Hashtags.` });
   }
   try {
+    // The tag (TikTok One's audience category, e.g. "Games") keeps lists from mixing. It can be fixed on the import page.
+    const tag = tagOf(payload);
+    const saved = [];
     // Video cards found beside the main list (TikTok One shows them next to its keyword list).
     const also = {};
     if (type !== 'videos' && looksLikeVideos(payload.extraCards)) {
-      const { items: vids } = await imports.save({ ...payload, cards: payload.extraCards, extraCards: [] }, 'videos');
+      const { items: vids, at } = await imports.save({ ...payload, cards: payload.extraCards, extraCards: [] }, 'videos', tag);
       if (vids.length) {
         also.videos = vids.length;
+        saved.push({ type: 'videos', at });
         console.log(`[tiktok import] ${vids.length} videos beside the list (${payload.region || 'region unknown'})`);
       }
     }
-    const { items, total, pulls } = await imports.save(payload, type);
+    const { items, total, pulls, at } = await imports.save(payload, type, tag);
+    if (at) saved.push({ type, at });
     backupView = null;
     if (!items.length) return res.status(422).json({ error: `Could not read any ${type} from that page.`, type, detected });
     console.log(`[tiktok import] ${items.length} ${type} (${payload.region || 'region unknown'})`);
     broadcast();
-    res.json({ type, detected, count: items.length, total, pulls, region: payload.region, period: payload.period, also, oldBookmark: payload.v < BOOKMARK_VERSION,
+    res.json({ type, detected, count: items.length, total, pulls, tag, saved, tags: tagChoices(), region: payload.region, period: payload.period, also, oldBookmark: payload.v < BOOKMARK_VERSION,
       // On a host that wipes its disk, an import without a backup is lost at the next restart.
       backup: config.hosted || imports.backupStatus() !== 'off' ? imports.backupStatus() : 'local', preview: items.slice(0, 12) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
+});
+
+// The tags to offer on the import page: TikTok One's categories, then any others already used.
+function tagChoices() {
+  const used = IMPORT_TYPES.flatMap((t) => (imports.get()[t]?.pulls || []).map((p) => p.tag)).filter(Boolean);
+  return [...new Set([...CATEGORIES, ...used])];
+}
+
+// Change the tag of the pulls one import made, e.g. when the page's category wasn't read.
+app.post('/api/import/tiktok/tag', express.json({ limit: '4kb' }), requireRefreshPassword, async (req, res) => {
+  const tag = cleanTag(req.body?.tag);
+  const list = Array.isArray(req.body?.saved) ? req.body.saved.slice(0, 4) : [];
+  let changed = 0;
+  for (const s of list) {
+    if (IMPORT_TYPES.includes(s?.type) && typeof s.at === 'string' && (await imports.retag(s.type, s.at, tag))) changed++;
+  }
+  if (!changed) return res.status(404).json({ error: 'That import is no longer in the list.' });
+  backupView = null;
+  console.log(`[tiktok import] tagged ${changed} pull(s) as ${tag || '(no tag)'}`);
+  broadcast();
+  res.json({ tag, changed });
 });
 
 // What the backup gist holds, for the Backup page (public/backup.html). Read-only, and without the raw

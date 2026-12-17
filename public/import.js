@@ -49,6 +49,7 @@ function row(type, it) {
 
 async function send(type) {
   show('Importing…', 'Saving the list to your dashboard.');
+  $('#tagRow').hidden = true;
   let res;
   for (;;) {
     res = await fetch('/api/import/tiktok', {
@@ -86,11 +87,42 @@ async function send(type) {
   const lost = { ok: ' ✓ Saved to your backup.', off: ' ⚠ This online dashboard has no backup set up, so this list will disappear the next time the server restarts. Set GITHUB_TOKEN on the host (see README).', failed: ' ⚠ The backup copy could not be saved, so this list may disappear the next time the server restarts.' }[res.backup] || '';
   // Pulls of the same list on the same day stack, e.g. the "anime" list then the "travel" list.
   const stacked = res.pulls > 1
-    ? ` Added to today's list: it now has ${res.total} ${NAMES[res.type]} from ${res.pulls} pulls. Tomorrow's first pull starts a new list; earlier days stay on the Backup page.`
+    ? ` Added to your list: it now has ${res.total} ${NAMES[res.type]} from ${res.pulls} pulls${res.tag ? `, and this pull replaced any earlier "${res.tag}" pull` : ''}.`
     : '';
   show(`✓ Imported ${res.count} TikTok ${NAMES[res.type]}${plus}`, `${where ? where + '. ' : ''}They're on your dashboard now.${stacked}${notMY}${old}${lost} Wrong type? Pick another below.`, true);
   $('#preview').innerHTML = (res.preview || []).map((it) => row(res.type, it)).join('');
+  showTag(res);
 }
+
+// The pull's tag (TikTok One's audience category), read from the page. Changing it here re-tags what was just saved.
+let saved = [];
+function showTag(res) {
+  saved = res.saved || [];
+  $('#tagRow').hidden = !saved.length;
+  if (!saved.length) return;
+  const choices = [...new Set([...(res.tags || []), ...(res.tag ? [res.tag] : [])])];
+  $('#tag').innerHTML = `<option value="">No tag</option>${choices.map((t) => `<option>${esc(t)}</option>`).join('')}<option value="__other">Other…</option>`;
+  $('#tag').value = res.tag || '';
+  $('#tagMsg').textContent = res.tag
+    ? 'Read from the page. Wrong? Pick the right one.'
+    : "Couldn't read the category from the page. Pick one so this list doesn't mix with others.";
+}
+$('#tag').addEventListener('change', async (e) => {
+  let tag = e.target.value;
+  if (tag === '__other') {
+    tag = (prompt('Tag name (e.g. Anime):') || '').trim();
+    if (!tag) return (e.target.value = '');
+    e.target.insertAdjacentHTML('afterbegin', `<option>${esc(tag)}</option>`);
+    e.target.value = tag;
+  }
+  $('#tagMsg').textContent = 'Saving…';
+  const r = await fetch('/api/import/tiktok/tag', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ saved, tag, password }),
+  }).then(async (x) => ({ ok: x.ok, ...(await x.json().catch(() => ({}))) })).catch(() => ({ error: 'Could not reach the dashboard.' }));
+  $('#tagMsg').textContent = r.ok ? (tag ? `✓ Tagged "${tag}".` : '✓ Tag removed.') : `⚠ ${r.error || 'Could not change the tag.'}`;
+});
 
 $('#type').addEventListener('change', () => ($('#resave').hidden = false));
 $('#resave').addEventListener('click', () => $('#type').value && send($('#type').value));

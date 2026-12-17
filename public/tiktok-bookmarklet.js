@@ -198,13 +198,24 @@
   const picked = [...document.querySelectorAll('[aria-selected="true"],[aria-checked="true"],[aria-pressed="true"],[class*="selection-item"],[class*="selected"],[class*="active"],[class*="checked"]')]
     .filter((el) => visible(el) && !inLists(el) && !el.closest('nav,header')).map((el) => shortText(text(el)));
   const filters = [...new Set([...typed, ...picked].filter((s) => s && s.length <= 40))].slice(0, 16);
+  // TikTok One's "Select an audience" row: its first menu is the interest category (e.g. "News & Entertainment"),
+  // which the dashboard uses as the pull's tag.
+  const audience = (() => {
+    const head = [...document.querySelectorAll('body *')].find((el) => el.childElementCount === 0 && /^select an audience$/i.test(text(el)) && visible(el));
+    for (let box = head && head.parentElement; box && box !== document.body; box = box.parentElement) {
+      const menus = [...box.querySelectorAll('[class*="select" i],[role="combobox"]')].filter((el) => visible(el) && !inLists(el) && !el.contains(head) && shortText(text(el)) && !text(el).includes('\n'));
+      if (menus.length) return shortText(text(menus[0])).slice(0, 60);
+    }
+    return '';
+  })();
 
   // The selected filters are printed on the page, e.g. "Malaysia" and "Last 7 days".
   const pageText = text(document.body).slice(0, 20000);
   const payload = {
     // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-    v: 4,
+    v: 5,
     filters,
+    audience,
     pageUrl: location.href,
     pageTitle: document.title,
     capturedAt: new Date().toISOString(),

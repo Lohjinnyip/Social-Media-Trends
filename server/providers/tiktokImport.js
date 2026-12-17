@@ -8,10 +8,20 @@ import { toNum } from './util.js';
 // topics: TikTok One's User insight list. Kept apart from hashtags so importing one page doesn't replace the other.
 export const IMPORT_TYPES = ['hashtags', 'topics', 'songs', 'creators', 'videos'];
 // The bookmark's current version (its `v`). Older bookmarks still import; the import page asks to replace them.
-export const BOOKMARK_VERSION = 4;
+export const BOOKMARK_VERSION = 5;
 const MAX_CARDS = 200;
-// Pulls of the same list on the same day stack up to this many items; the next day starts fresh.
+// Pulls stack up to this many items. Untagged pulls last until the next day; each tag keeps its newest pull for a week.
 const MAX_STACKED = 600;
+const KEEP_TAGGED_MS = 7 * 864e5;
+// TikTok One's interest categories (its "Select an audience" menu), used as tags so lists don't mix.
+export const CATEGORIES = [
+  'Apparel & Accessories', 'Apps', 'Baby, Kids & Maternity', 'Beauty & Personal Care', 'Business Services', 'Education',
+  'Financial Services', 'Food & Beverage', 'Games', 'Health', 'Home Improvement', 'Household Products', 'Life Services',
+  'News & Entertainment', 'Pets', 'Sports & Outdoor', 'Tech & Electronics', 'Travel', 'Vehicle & Transportation',
+];
+const PLACEHOLDER = /^(industry|industries|categor(y|ies)|interests?|age|gender|language|region|country|all|none|please (enter|select).*)$/i;
+/** A tag typed or picked by hand: short text, or null for none. */
+export const cleanTag = (v) => (typeof v === 'string' && v.replace(/\s+/g, ' ').trim().slice(0, 40)) || null;
 /** The Malaysia calendar day of a time, e.g. "2026-12-17". */
 export const myDay = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
 
@@ -60,7 +70,21 @@ export function sanitizePayload(body) {
     extraCards: cleanCards(p.extraCards, 60),
     // Filters picked on the page (a search word, a category), so stacked pulls can be told apart. Bookmark v4+.
     filters: [...new Set(strList(p.filters, 16, (s) => str(s, 60).replace(/\s+/g, ' ').trim()))],
+    // The first "Select an audience" menu on TikTok One, e.g. "News & Entertainment". Bookmark v5+.
+    audience: str(p.audience, 60).replace(/\s+/g, ' ').trim(),
   };
+}
+
+/** The pull's tag: a known TikTok One category among the picked filters, else the audience menu's text, else null. */
+export function tagOf(payload) {
+  const regions = Object.values(REGION_NAMES).map((r) => r.toLowerCase());
+  for (const c of [payload.audience, ...(payload.filters || [])].filter(Boolean)) {
+    const known = CATEGORIES.find((k) => k.toLowerCase() === c.toLowerCase());
+    if (known) return known;
+  }
+  const a = payload.audience || '';
+  if (!a || a.length > 40 || PLACEHOLDER.test(a) || /(\.\.\.|…)$/.test(a) || regions.includes(a.toLowerCase())) return null;
+  return a;
 }
 
 function cleanCards(list, max) {
@@ -341,7 +365,8 @@ export function parseImport(payload, type = detectType(payload) || 'songs') {
 }
 
 // ── Stacking pulls ──────────────────────────────────────────────────
-const keyOf = (it) => String(it.id || (it.name || it.title || '').toLowerCase() + '|' + (typeof it.author === 'string' ? it.author : it.author?.handle || ''));
+// The same hashtag may trend in two tags; each tag keeps its own copy.
+const keyOf = (it) => (it.tag || '') + '|' + String(it.id || (it.name || it.title || '').toLowerCase() + '|' + (typeof it.author === 'string' ? it.author : it.author?.handle || ''));
 const viewsOf = (it) => it.views || it.stats?.views || 0;
 /** The newest pull wins for an item seen twice. Sorted by views when the lists have them, else newest pull first. */
 export function stackItems(fresh, older) {
@@ -349,6 +374,12 @@ export function stackItems(fresh, older) {
   const all = [...fresh, ...older.filter((it) => !seen.has(keyOf(it)))];
   if (all.filter((it) => viewsOf(it) > 0).length >= all.length * 0.8) all.sort((a, b) => viewsOf(b) - viewsOf(a));
   return all.slice(0, MAX_STACKED).map((it, i) => ({ ...it, rank: i + 1 }));
+}
+/** The pulls that still have items in the list, each with its current item count. */
+function livePulls(pulls, items) {
+  const counts = new Map();
+  for (const it of items) counts.set(it.pulledAt, (counts.get(it.pulledAt) || 0) + 1);
+  return pulls.filter((p) => counts.has(p.at)).map((p) => ({ ...p, count: counts.get(p.at) })).slice(-50);
 }
 
 // ── Storage ─────────────────────────────────────────────────────────
@@ -410,26 +441,47 @@ export function createImportStore(file, backup = null) {
     /** 'ok', 'off' (no backup set up) or 'failed'. */
     backupStatus: () => (!backup ? 'off' : backupError ? 'failed' : 'ok'),
     /**
-     * Saves a pull. Pulls of the same list on the same Malaysia day stack (e.g. the "anime" list, then
-     * the "travel" list); the first pull of a new day starts fresh. Earlier days stay in the backup's history.
-     * Returns this pull's items, and how many the stacked list now holds from how many pulls.
+     * Saves a pull. Pulls stack, so lists don't replace each other:
+     * - a tagged pull (e.g. "Games") replaces that tag's older pull; other tags stay for a week;
+     * - untagged pulls stack until the day (Malaysia time) ends.
+     * Earlier days stay in the backup's history. Returns this pull's items and time, and the stacked totals.
      */
-    async save(payload, type) {
+    async save(payload, type, tag = null) {
       const { items } = parseImport(payload, type);
+      let at = null;
       if (items.length) {
-        const now = new Date().toISOString();
-        const prev = state[type];
-        const stack = prev?.items?.length && myDay(prev.importedAt) === myDay(now);
-        const pulls = stack ? [...(prev.pulls || [{ at: prev.importedAt, count: prev.items.length, filters: [] }])] : [];
-        pulls.push({ at: now, count: items.length, filters: payload.filters || [] });
-        const fresh = items.map((it) => ({ ...it, listRank: it.rank, pulledAt: now }));
-        const older = stack ? prev.items.map((it) => ({ ...it, listRank: it.listRank ?? it.rank, pulledAt: it.pulledAt || pulls[0].at })) : [];
-        state[type] = { items: stackItems(fresh, older), pulls: pulls.slice(-50), importedAt: now, capturedAt: payload.capturedAt, region: payload.region, period: payload.period, pageUrl: payload.pageUrl };
+        at = new Date().toISOString();
+        const prev = state[type] || {};
+        const age = (it) => Date.parse(at) - Date.parse(it.pulledAt);
+        const keep = (it) => ((it.tag || null) === tag
+          ? !tag && myDay(it.pulledAt) === myDay(at)
+          : it.tag ? age(it) <= KEEP_TAGGED_MS : myDay(it.pulledAt) === myDay(at));
+        const older = (prev.items || [])
+          .map((it) => ({ ...it, listRank: it.listRank ?? it.rank, pulledAt: it.pulledAt || prev.importedAt, tag: it.tag || null }))
+          .filter(keep);
+        const fresh = items.map((it) => ({ ...it, listRank: it.rank, pulledAt: at, tag }));
+        const stacked = stackItems(fresh, older);
+        const pulls = [...(prev.pulls || (prev.items?.length ? [{ at: prev.importedAt, count: prev.items.length, filters: [] }] : [])),
+          { at, count: items.length, filters: payload.filters || [], tag }];
+        state[type] = { items: stacked, pulls: livePulls(pulls, stacked), importedAt: at, capturedAt: payload.capturedAt, region: payload.region, period: payload.period, pageUrl: payload.pageUrl };
       }
       // Keep the last raw capture so parsing problems can be diagnosed and fixed.
       state.lastRaw = { type, ...payload };
       await persist();
-      return { type, items, total: state[type]?.items.length || 0, pulls: items.length ? state[type].pulls.length : 0 };
+      return { type, items, at, tag, total: state[type]?.items.length || 0, pulls: items.length ? state[type].pulls.length : 0 };
+    },
+    /** Changes one pull's tag (fixed by hand on the import page). Its tag's older pull is replaced, as on import. */
+    async retag(type, at, tag) {
+      const st = state[type];
+      const pull = st?.pulls?.find((p) => p.at === at);
+      if (!pull) return false;
+      pull.tag = tag;
+      const mine = st.items.filter((it) => it.pulledAt === at).map((it) => ({ ...it, tag }));
+      const others = st.items.filter((it) => it.pulledAt !== at && !(tag && it.tag === tag && it.pulledAt < at));
+      st.items = stackItems(mine, others);
+      st.pulls = livePulls(st.pulls, st.items);
+      await persist();
+      return true;
     },
     async clear(type) {
       delete state[type];

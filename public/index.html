@@ -46,6 +46,7 @@
               <button data-v="facebook">Facebook</button>
               <button data-v="youtube">YouTube</button>
             </div>
+            <select id="ttTagSel" aria-label="TikTok tag" hidden></select>
             <select id="sortBy" aria-label="Sort videos">
               <option value="score">🔥 Trending now</option>
               <option value="views">Most views</option>
@@ -151,7 +152,7 @@
       <li>Click <b id="ttName">📥 Send to Social Pulse</b> in your bookmarks bar. A tab opens showing what was imported, and the dashboard updates. Do this on both pages.</li>
       <li><b>See what's saved:</b> every import is also kept in a backup (a private GitHub Gist), so it survives restarts. To look at it:
         <ul class="tt-notes">
-          <li>Pulls on the same day <b>stack</b>: e.g. search "anime" and click the bookmark, then "travel" and click it again; both stay on the dashboard. The next day starts a fresh list. On the backup page, the <i>Pulls</i> buttons show each one alone.</li>
+          <li><b>Tags:</b> on TikTok One, pick a category in <i>Select an audience</i> (e.g. Games), press Search, then click the bookmark. The pull is tagged "Games" and replaces your last Games pull; other tags stay for a week. Change category and click again for the next tag. If the tag is wrong or missing, fix it on the page that opens. On the dashboard, the 🏷 buttons and the video menu show one tag at a time.</li>
           <li><a href="/backup.html" target="_blank" rel="noopener">📦 See saved backup</a> (the button below): your videos, topics and hashtags as tables. Pick an earlier day in <i>Pulled on</i>; <i>Download</i> saves that day's data.</li>
           <li>The backup file itself: <a href="https://gist.github.com/mine" target="_blank" rel="noopener">gist.github.com → Your gists</a> → <b>tiktok-import.json</b> → <b>Raw</b>. Only look; don't edit it.</li>
         </ul></li>

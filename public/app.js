@@ -31,7 +31,7 @@ function until(iso) {
 
 // ── State ────────────────────────────────────────────────────────────
 let state = null;
-const ui = { platform: 'all', sort: 'score', soundKind: 'all', lang: 'all', tab: 'social', jobSource: 'all', jobQuery: 'all', jobSort: 'newest' };
+const ui = { platform: 'all', sort: 'score', ttTag: '', soundKind: 'all', lang: 'all', tab: 'social', jobSource: 'all', jobQuery: 'all', jobSort: 'newest' };
 let jobSearch = '';
 const seenNews = new Set();
 let firstNewsLoad = true;
@@ -82,6 +82,25 @@ function importLabel(type) {
   return [m.region || 'region not shown', m.period && `${m.period} days`, m.pulls > 1 && `${m.pulls} pulls stacked`, `imported ${ago(m.importedAt)}`].filter(Boolean).join(' · ');
 }
 
+// ── TikTok tags: the audience category each import was pulled for (e.g. "Games"), so lists don't mix ──
+/** Every tag in the imported lists, newest pull first. */
+function allTtTags() {
+  const tags = Object.values(state.trends?.imports || {}).flatMap((m) => m.tags || []).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  return [...new Set(tags.map((t) => t.tag))];
+}
+/** The chosen tag, or '' for all (also when the chosen tag is no longer in the lists). */
+const ttTag = () => (ui.ttTag && allTtTags().includes(ui.ttTag) ? ui.ttTag : '');
+function tagPicker() {
+  const pick = ttTag();
+  return `<div class="tags tag-pick"><button type="button" class="htag ${pick ? '' : 'on'}" data-tttag="">All tags</button>${
+    allTtTags().map((t) => `<button type="button" class="htag ${pick === t ? 'on' : ''}" data-tttag="${esc(t)}">🏷 ${esc(t)}</button>`).join('')}</div>`;
+}
+function setTtTag(tag) {
+  ui.ttTag = tag;
+  saveUi();
+  render();
+}
+
 function renderStatus() {
   $('#status').innerHTML = ['tiktok', 'instagram', 'facebook', 'youtube', 'tiktokTrends'].map(statusChip).join('') + importChip() + ['searchTrends', 'news'].map(statusChip).join('');
   $('#jobStatus').innerHTML = Object.keys(JOB_SITES).map((k) => statusChip(`jobs_${k}`)).join('');
@@ -90,6 +109,9 @@ function renderStatus() {
 function allVideos() {
   const v = state.videos;
   let list = ui.platform === 'all' ? PLATFORMS.flatMap((p) => v[p] || []) : [...(v[ui.platform] || [])];
+  // A chosen TikTok tag shows only the TikTok videos pulled for it; other platforms are untouched.
+  const tag = ttTag();
+  if (tag) list = list.filter((x) => x.platform !== 'tiktok' || x.tags?.includes(tag));
   const sorters = {
     score: (a, b) => b.score - a.score,
     views: (a, b) => b.stats.views - a.stats.views,
@@ -187,6 +209,10 @@ function videoCard(v, i) {
 }
 
 function renderVideos() {
+  const tags = allTtTags();
+  $('#ttTagSel').hidden = !tags.length;
+  $('#ttTagSel').innerHTML = `<option value="">🏷 All TikTok tags</option>${tags.map((t) => `<option value="${esc(t)}">🏷 ${esc(t)}</option>`).join('')}`;
+  $('#ttTagSel').value = ttTag();
   const anyConnected = PLATFORMS.some((k) => state.providers[k]?.connected);
   const list = allVideos();
   $('#videoCount').textContent = list.length ? `· ${list.length}` : '';
@@ -239,12 +265,23 @@ function renderHashtags() {
   let html = '';
   const tagList = (list, max = 30) => `<div class="tags">${list.slice(0, max).map((h) =>
     `<a class="htag official" target="_blank" rel="noopener"${h.category ? ` title="${esc(h.category)}"` : ''} href="https://www.tiktok.com/tag/${encodeURIComponent(h.name)}">#${esc(h.name)}${h.posts ? `<small>${fmt(h.posts)} posts</small>` : h.views ? `<small>${fmt(h.views)} views</small>` : ''}</a>`).join('')}</div>`;
+  // Tagged imports (TikTok One's audience categories) get one group per tag, or only the chosen tag.
+  const tagged = (title, list, type) => {
+    const tags = state.trends.imports?.[type]?.tags || [];
+    if (!tags.length) return `<div class="subhead">${title} · ${esc(importLabel(type))}</div>${tagList(list, state.trends.imports?.[type]?.pulls > 1 ? 60 : 30)}`;
+    const pick = ttTag();
+    const groups = pick ? tags.filter((t) => t.tag === pick) : [...tags, { tag: null }];
+    return `<div class="subhead">${title} · ${esc(importLabel(type))}</div>${tagPicker()}` + groups.map((g) => {
+      const items = list.filter((h) => (h.tag || null) === g.tag);
+      return items.length ? `<div class="tag-head">🏷 ${esc(g.tag || 'No tag')}${g.at ? ` · pulled ${esc(ago(g.at))}` : ''}</div>${tagList(items, pick ? 60 : 15)}` : '';
+    }).join('');
+  };
   if (official.length) {
-    const label = state.providers.tiktok.connected && state.sources.tiktokTrends?.updatedAt ? 'Malaysia, 7 days' : importLabel('hashtags');
-    html += `<div class="subhead">TikTok trending hashtags · ${esc(label)}</div>${tagList(official)}`;
+    const fromApi = state.providers.tiktok.connected && state.sources.tiktokTrends?.updatedAt;
+    html += fromApi ? `<div class="subhead">TikTok trending hashtags · Malaysia, 7 days</div>${tagList(official)}` : tagged('TikTok trending hashtags', official, 'hashtags');
   }
   const topics = state.trends.topics || [];
-  if (topics.length) html += `<div class="subhead">TikTok One trending topics · ${esc(importLabel('topics'))}</div>${tagList(topics, state.trends.imports?.topics?.pulls > 1 ? 60 : 30)}`;
+  if (topics.length) html += tagged('TikTok One trending topics', topics, 'topics');
   if (creators.length) {
     html += `<div class="subhead">TikTok creators · ${esc(importLabel('creators'))}</div><div class="tags">${creators.slice(0, 20).map((c) =>
       `<a class="htag official" target="_blank" rel="noopener" href="${esc(c.url)}" title="${esc(c.handle ? '@' + c.handle : c.name)}">${esc(c.name)}${c.followers ? `<small>${fmt(c.followers)}</small>` : ''}</a>`).join('')}</div>`;
@@ -444,6 +481,8 @@ bindSeg('#soundFilter', 'soundKind');
 bindSeg('#langFilter', 'lang');
 $('#sortBy').value = ui.sort;
 $('#sortBy').addEventListener('change', (e) => { ui.sort = e.target.value; saveUi(); render(); });
+$('#ttTagSel').addEventListener('change', (e) => setTtTag(e.target.value));
+$('#hashtags').addEventListener('click', (e) => { const b = e.target.closest('[data-tttag]'); if (b) setTtTag(b.dataset.tttag); });
 
 function showTab(tab) {
   ui.tab = tab;
