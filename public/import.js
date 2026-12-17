@@ -9,7 +9,7 @@ function media(url) {
     return MEDIA_HOSTS.some((d) => h === d || h.endsWith('.' + d)) ? `/api/media?url=${encodeURIComponent(url)}` : url;
   } catch { return ''; }
 }
-const NAMES = { hashtags: 'hashtags', songs: 'songs', creators: 'creators', videos: 'videos' };
+const NAMES = { hashtags: 'hashtags', topics: 'trending topics', songs: 'songs', creators: 'creators', videos: 'videos' };
 
 let payload = null;
 // Remembered in this browser after it works once, so daily imports don't ask again.
@@ -38,6 +38,7 @@ function row(type, it) {
   const img = media(it.cover || it.avatar || it.thumbnail);
   const [t, s, m] = {
     hashtags: [`#${it.name}`, it.isNew ? 'New this week' : '', [fmt(it.posts) && `${fmt(it.posts)} posts`, fmt(it.views) && `${fmt(it.views)} views`].filter(Boolean).join(' · ')],
+    get topics() { return this.hashtags; },
     songs: [it.title, it.author || '', it.commercial ? 'OK for business use' : ''],
     creators: [it.name, it.handle ? `@${it.handle}` : '', [fmt(it.followers) && `${fmt(it.followers)} followers`, fmt(it.likes) && `${fmt(it.likes)} likes`].filter(Boolean).join(' · ')],
     videos: [it.author?.name || it.caption || '(no caption)', it.author?.name ? it.caption : it.author?.handle ? `@${it.author.handle}` : '', fmt(it.stats?.views) ? `${fmt(it.stats.views)} views` : ''],

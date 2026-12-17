@@ -211,6 +211,7 @@ function snapshot() {
     jobQueries: config.jobs.queries,
     trends: {
       hashtags: data.tiktokTrends.payload?.hashtags?.length ? data.tiktokTrends.payload.hashtags : imported('hashtags'),
+      topics: imported('topics'),
       creators: imported('creators'),
       // When each Creative Center list was last imported, and for which region/period.
       imports: Object.fromEntries(IMPORT_TYPES.filter((t) => imports.get()[t]).map((t) => {

@@ -5,7 +5,8 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { toNum } from './util.js';
 
-export const IMPORT_TYPES = ['hashtags', 'songs', 'creators', 'videos'];
+// topics: TikTok One's User insight list. Kept apart from hashtags so importing one page doesn't replace the other.
+export const IMPORT_TYPES = ['hashtags', 'topics', 'songs', 'creators', 'videos'];
 // The bookmark's current version (its `v`). Older bookmarks still import; the import page asks to replace them.
 export const BOOKMARK_VERSION = 3;
 const MAX_CARDS = 200;
@@ -283,7 +284,7 @@ function parseVideo(card, read) {
   };
 }
 
-const PARSERS = { hashtags: parseHashtag, songs: parseSong, creators: parseCreator, videos: parseVideo };
+const PARSERS = { hashtags: parseHashtag, topics: parseHashtag, songs: parseSong, creators: parseCreator, videos: parseVideo };
 
 /** Creative Center sections that are not trend lists (ads, keywords, products). */
 export function nonTrendPage(pageUrl) {
@@ -298,7 +299,8 @@ export function nonTrendPage(pageUrl) {
 export function detectType(payload) {
   const u = (payload.pageUrl || '').toLowerCase();
   // TikTok One's User insight page ranks hashtags/topics by video views.
-  if (/hashtag|user-insight/.test(u)) return 'hashtags';
+  if (/user-insight/.test(u)) return 'topics';
+  if (/hashtag/.test(u)) return 'hashtags';
   if (/music|song|sound/.test(u)) return 'songs';
   if (/creator/.test(u)) return 'creators';
   if (/video|\/popular\/(pc|mobile)\//.test(u)) return 'videos';
@@ -339,6 +341,14 @@ export function createImportStore(file, backup = null) {
   let state = {};
   let backupError = null;
   let queue = Promise.resolve();
+  const migrate = (st) => {
+    if (st?.hashtags && !st.topics && /user-insight/i.test(st.hashtags.pageUrl || '')) {
+      st.topics = st.hashtags;
+      delete st.hashtags;
+      return true;
+    }
+    return false;
+  };
   const newest = (st) => Math.max(0, ...IMPORT_TYPES.map((t) => Date.parse(st?.[t]?.importedAt) || 0));
   // Writes run one after another so an older save can never land after a newer one.
   const persist = () => (queue = queue.then(async () => {
@@ -359,7 +369,10 @@ export function createImportStore(file, backup = null) {
         state = JSON.parse(await readFile(file, 'utf8')) || {};
         console.log('Loaded TikTok imports from', path.basename(file));
       } catch {}
-      if (!backup) return;
+      if (!backup) {
+        if (migrate(state)) await persist();
+        return;
+      }
       try {
         const saved = await backup.load();
         if (saved && newest(saved) > newest(state)) {
@@ -370,6 +383,10 @@ export function createImportStore(file, backup = null) {
       } catch (e) {
         backupError = e.message;
         console.error('[tiktok import] could not read the backup:', e.message);
+      }
+      if (migrate(state)) {
+        console.log('[tiktok import] moved the TikTok One list from hashtags to topics');
+        await persist();
       }
     },
     get: () => state,
