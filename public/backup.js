@@ -56,6 +56,14 @@ const LISTS = {
 let data = null;
 let current = null;
 
+const clock = (iso) => new Date(iso).toLocaleTimeString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', hour: 'numeric', minute: '2-digit' });
+// A name for each pull of a stacked list: the filters that differ between that day's pulls (e.g. "Anime", "Travel"),
+// else its time. Pulls from bookmarks older than version 4 have no filters.
+function pullNames(pulls) {
+  const differs = (f) => !pulls.every((p) => (p.filters || []).includes(f));
+  return new Map(pulls.map((p, i) => [p.at, (p.filters || []).filter(differs).slice(0, 2).join(' · ') || `Pull ${i + 1} · ${clock(p.at)}`]));
+}
+
 const MY = 'Asia/Kuala_Lumpur';
 const dayOf = (d) => d.toLocaleDateString('en-CA', { timeZone: MY });
 // "Today · 17 Dec 2026", "Yesterday · 16 Dec 2026", "Tue, 15 Dec 2026".
@@ -68,15 +76,28 @@ function dayLabel(day) {
   return date.toLocaleDateString('en-MY', { timeZone: MY, weekday: 'short' }) + ', ' + nice;
 }
 
-function showList(type) {
+function showList(type, pull = '') {
+  if (type !== current) pull = '';
   current = type;
   const list = data.lists[type];
   const def = LISTS[type];
+  // Several pulls of this list on the same day were stacked: one button per pull, and a "From" column.
+  const pulls = list.pulls || [];
+  const multi = pulls.length > 1;
+  const names = pullNames(pulls);
+  $('#pulls').hidden = !multi;
+  $('#pulls').innerHTML = multi
+    ? `<span class="note">Pulls:</span><button type="button" data-pull="" class="${pull ? '' : 'on'}">All <small>${list.items.length}</small></button>` +
+      pulls.map((p) => `<button type="button" data-pull="${esc(p.at)}" class="${pull === p.at ? 'on' : ''}" title="Pulled ${esc(when(p.at))}">${esc(names.get(p.at))} <small>${list.items.filter((it) => it.pulledAt === p.at).length}</small></button>`).join('')
+    : '';
+  const items = pull ? list.items.filter((it) => it.pulledAt === pull) : list.items;
+  const head = multi ? [...def.head, 'From'] : def.head;
+  const row = (it) => (multi ? [...def.row(it), `<span class="note">${esc(names.get(it.pulledAt) || '')}${it.listRank ? ` #${it.listRank}` : ''}</span>`] : def.row(it));
   $('#tabs').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.type === type));
-  $('#meta').textContent = [`${list.items.length} ${def.label.toLowerCase()}`, list.region, list.period && `last ${list.period} days`, list.importedAt && `imported ${when(list.importedAt)}`].filter(Boolean).join(' · ');
+  $('#meta').textContent = [`${list.items.length} ${def.label.toLowerCase()}`, multi && `stacked from ${pulls.length} pulls`, list.region, list.period && `last ${list.period} days`, list.importedAt && `imported ${when(list.importedAt)}`].filter(Boolean).join(' · ');
   const cls = (i) => (i === 0 ? 'rk' : def.numeric.includes(i) ? 'n' : type === 'videos' && i === 3 ? 'cap' : '');
-  $('#table').innerHTML = `<table><thead><tr>${def.head.map((h, i) => `<th class="${def.numeric.includes(i) ? 'n' : ''}">${esc(h)}</th>`).join('')}</tr></thead><tbody>${
-    list.items.map((it, idx) => `<tr>${def.row({ ...it, rank: it.rank ?? idx + 1 }).map((c, i) => `<td class="${cls(i)}">${c ?? ''}</td>`).join('')}</tr>`).join('')
+  $('#table').innerHTML = `<table><thead><tr>${head.map((h, i) => `<th class="${def.numeric.includes(i) ? 'n' : ''}">${esc(h)}</th>`).join('')}</tr></thead><tbody>${
+    items.map((it, idx) => `<tr>${row({ ...it, rank: it.rank ?? idx + 1 }).map((c, i) => `<td class="${cls(i)}">${c ?? ''}</td>`).join('')}</tr>`).join('')
   }</tbody></table>`;
 }
 
@@ -127,6 +148,10 @@ async function load(day = '') {
 $('#tabs').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-type]');
   if (b) showList(b.dataset.type);
+});
+$('#pulls').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-pull]');
+  if (b) showList(current, b.dataset.pull);
 });
 $('#day').addEventListener('change', (e) => load(e.target.value));
 $('#download').addEventListener('click', () => {

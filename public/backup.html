@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="referrer" content="no-referrer" />
   <title>Backup · Malaysia Social Pulse</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="styles.css" />
   <style>
     main { max-width: 1100px; margin: 32px auto; padding: 0 20px; display: flex; flex-direction: column; gap: 16px; }
@@ -17,6 +18,8 @@
     .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
     .tabs button { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; cursor: pointer; font: inherit; }
     .tabs button.on { border-color: var(--accent, #ff3b5c); color: var(--accent, #ff3b5c); font-weight: 600; }
+    .pulls { margin-top: 10px; align-items: center; }
+    .pulls button { padding: 4px 10px; font-size: 13px; }
     .sub { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
     .tablewrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -51,6 +54,7 @@
     </div>
     <div class="panel" id="listsPanel" hidden>
       <div class="tabs" id="tabs"></div>
+      <div class="tabs pulls" id="pulls" hidden></div>
       <p class="sub" id="meta"></p>
       <div class="tablewrap" id="table"></div>
     </div>

@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Malaysia Social Pulse</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
@@ -150,6 +151,7 @@
       <li>Click <b id="ttName">📥 Send to Social Pulse</b> in your bookmarks bar. A tab opens showing what was imported, and the dashboard updates. Do this on both pages.</li>
       <li><b>See what's saved:</b> every import is also kept in a backup (a private GitHub Gist), so it survives restarts. To look at it:
         <ul class="tt-notes">
+          <li>Pulls on the same day <b>stack</b>: e.g. search "anime" and click the bookmark, then "travel" and click it again; both stay on the dashboard. The next day starts a fresh list. On the backup page, the <i>Pulls</i> buttons show each one alone.</li>
           <li><a href="/backup.html" target="_blank" rel="noopener">📦 See saved backup</a> (the button below): your videos, topics and hashtags as tables. Pick an earlier day in <i>Pulled on</i>; <i>Download</i> saves that day's data.</li>
           <li>The backup file itself: <a href="https://gist.github.com/mine" target="_blank" rel="noopener">gist.github.com → Your gists</a> → <b>tiktok-import.json</b> → <b>Raw</b>. Only look; don't edit it.</li>
         </ul></li>
@@ -162,7 +164,7 @@
       <div class="vid-meta"><h2 id="vidTitle"></h2><p id="vidCaption" class="muted"></p></div>
       <button type="button" class="btn" id="vidClose" aria-label="Close">✕</button>
     </div>
-    <iframe id="vidFrame" title="Video player" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+    <iframe id="vidFrame" title="Video player" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe>
     <div class="vid-actions">
       <a class="btn" id="vidCreator" target="_blank" rel="noopener">Creator's page ↗</a>
       <a class="btn primary" id="vidOpen" target="_blank" rel="noopener">Open ↗</a>

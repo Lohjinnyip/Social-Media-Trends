@@ -80,6 +80,7 @@ A bookmark sends to the dashboard it was dragged from. For the online dashboard,
   3. In Render, open the service → **Environment** → add `GITHUB_TOKEN` with the token. The site restarts on its own.
   4. After the first import, the server log shows the gist's id. Setting it as `GIST_ID` is optional; it only saves a lookup at startup.
 - `npm run check` tests the token. The import page warns when an online import has no backup.
+- Pulls of the same list on the same day (Malaysia time) stack: pull the "anime" topics, then the "travel" topics, and the dashboard keeps both, sorted by views. The first pull of a new day starts a fresh list; earlier days stay in the backup's history. The bookmark (version 4) also sends the filters picked on the page, so the Backup page can name each pull ("Anime", "Travel") and show it alone.
 - To see what the backup holds, open `/backup.html` (the **📦 See saved backup** button in the import pop-up). It shows the saved videos, topics and hashtags as tables and can download them as JSON. Its *Pulled on* menu shows the data as it was at the end of an earlier day, read from the gist's history (GitHub keeps every saved version).
 
 ## Where the data comes from

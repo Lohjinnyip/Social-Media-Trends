@@ -189,11 +189,22 @@
   const cards = found.cards.slice(0, MAX_CARDS).map(toCard);
   const extraCards = extra.map(toCard);
 
+  // What is picked on the page outside the lists: a typed search word, chosen menu values, selected tabs
+  // or chips (e.g. "Anime" or "Travel"). The dashboard uses the ones that differ between pulls as labels.
+  const inLists = (el) => [...found.cards, ...extra].some((c) => c.contains(el) || el.contains(c));
+  const shortText = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const typed = [...document.querySelectorAll('input:not([type]),input[type="search"],input[type="text"]')]
+    .filter((el) => visible(el) && !inLists(el)).map((el) => shortText(el.value));
+  const picked = [...document.querySelectorAll('[aria-selected="true"],[aria-checked="true"],[aria-pressed="true"],[class*="selection-item"],[class*="selected"],[class*="active"],[class*="checked"]')]
+    .filter((el) => visible(el) && !inLists(el) && !el.closest('nav,header')).map((el) => shortText(text(el)));
+  const filters = [...new Set([...typed, ...picked].filter((s) => s && s.length <= 40))].slice(0, 16);
+
   // The selected filters are printed on the page, e.g. "Malaysia" and "Last 7 days".
   const pageText = text(document.body).slice(0, 20000);
   const payload = {
     // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-    v: 3,
+    v: 4,
+    filters,
     pageUrl: location.href,
     pageTitle: document.title,
     capturedAt: new Date().toISOString(),

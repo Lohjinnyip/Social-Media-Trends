@@ -84,7 +84,11 @@ async function send(type) {
     ? ' ⚠ Your bookmark is an old version, so some details are missing. Refresh the dashboard, open "How to import TikTok trends", delete the old bookmark and drag the new one in.'
     : '';
   const lost = { ok: ' ✓ Saved to your backup.', off: ' ⚠ This online dashboard has no backup set up, so this list will disappear the next time the server restarts. Set GITHUB_TOKEN on the host (see README).', failed: ' ⚠ The backup copy could not be saved, so this list may disappear the next time the server restarts.' }[res.backup] || '';
-  show(`✓ Imported ${res.count} TikTok ${NAMES[res.type]}${plus}`, `${where ? where + '. ' : ''}They're on your dashboard now.${notMY}${old}${lost} Wrong type? Pick another below.`, true);
+  // Pulls of the same list on the same day stack, e.g. the "anime" list then the "travel" list.
+  const stacked = res.pulls > 1
+    ? ` Added to today's list: it now has ${res.total} ${NAMES[res.type]} from ${res.pulls} pulls. Tomorrow's first pull starts a new list; earlier days stay on the Backup page.`
+    : '';
+  show(`✓ Imported ${res.count} TikTok ${NAMES[res.type]}${plus}`, `${where ? where + '. ' : ''}They're on your dashboard now.${stacked}${notMY}${old}${lost} Wrong type? Pick another below.`, true);
   $('#preview').innerHTML = (res.preview || []).map((it) => row(res.type, it)).join('');
 }
 

@@ -15,7 +15,7 @@ import { fetchSearchTrends } from './providers/searchTrends.js';
 import { JOB_SOURCES, JOB_FETCHERS, jobSourceStatus, mergeJobs } from './providers/jobs.js';
 import { costSummary } from './cost.js';
 import { createGistBackup } from './providers/gistBackup.js';
-import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLikeVideos, IMPORT_TYPES, BOOKMARK_VERSION } from './providers/tiktokImport.js';
+import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLikeVideos, IMPORT_TYPES, BOOKMARK_VERSION, myDay } from './providers/tiktokImport.js';
 import { scoreVideo } from './providers/util.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -216,8 +216,8 @@ function snapshot() {
       creators: imported('creators'),
       // When each Creative Center list was last imported, and for which region/period.
       imports: Object.fromEntries(IMPORT_TYPES.filter((t) => imports.get()[t]).map((t) => {
-        const { importedAt, region, period, items } = imports.get()[t];
-        return [t, { importedAt, region, period, count: items.length }];
+        const { importedAt, region, period, items, pulls } = imports.get()[t];
+        return [t, { importedAt, region, period, count: items.length, pulls: pulls?.length || 1 }];
       })),
     },
     sounds: aggregateSounds(),
@@ -325,12 +325,12 @@ app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPas
         console.log(`[tiktok import] ${vids.length} videos beside the list (${payload.region || 'region unknown'})`);
       }
     }
-    const { items } = await imports.save(payload, type);
+    const { items, total, pulls } = await imports.save(payload, type);
     backupView = null;
     if (!items.length) return res.status(422).json({ error: `Could not read any ${type} from that page.`, type, detected });
     console.log(`[tiktok import] ${items.length} ${type} (${payload.region || 'region unknown'})`);
     broadcast();
-    res.json({ type, detected, count: items.length, region: payload.region, period: payload.period, also, oldBookmark: payload.v < BOOKMARK_VERSION,
+    res.json({ type, detected, count: items.length, total, pulls, region: payload.region, period: payload.period, also, oldBookmark: payload.v < BOOKMARK_VERSION,
       // On a host that wipes its disk, an import without a backup is lost at the next restart.
       backup: config.hosted || imports.backupStatus() !== 'off' ? imports.backupStatus() : 'local', preview: items.slice(0, 12) });
   } catch (e) {
@@ -342,15 +342,14 @@ app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPas
 // capture. Cached briefly so page visits don't spend GitHub's rate limit.
 // ?day=YYYY-MM-DD shows the backup as it was at the end of that day (Malaysia time), from the gist's history.
 let backupView = null;
-const myDay = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
 app.get('/api/import/backup', async (req, res) => {
   const lists = (st) => {
     st = { ...st };
     // Versions saved before topics existed hold the TikTok One list under hashtags.
     if (st.hashtags && !st.topics && /user-insight/i.test(st.hashtags.pageUrl || '')) [st.topics, st.hashtags] = [st.hashtags, undefined];
     return Object.fromEntries(IMPORT_TYPES.filter((t) => st?.[t]?.items?.length).map((t) => {
-      const { items, importedAt, region, period, pageUrl } = st[t];
-      return [t, { items, importedAt, region, period, pageUrl }];
+      const { items, importedAt, region, period, pageUrl, pulls } = st[t];
+      return [t, { items, importedAt, region, period, pageUrl, pulls: pulls || [] }];
     }));
   };
   const local = { source: 'local', status: imports.backupStatus(), days: [], lists: lists(imports.get()) };
@@ -365,7 +364,7 @@ app.get('/api/import/backup', async (req, res) => {
     }
     const { info, days } = backupView;
     if (!info) return res.json({ ...local, note: 'No backup saved yet. It is made on the next import.' });
-    const want = /^d{4}-d{2}-d{2}$/.test(req.query.day || '') ? days.find((d) => d.day === req.query.day) : null;
+    const want = /^\d{4}-\d{2}-\d{2}$/.test(req.query.day || '') ? days.find((d) => d.day === req.query.day) : null;
     if (want && want !== days[0]) {
       return res.json({ source: 'gist', status: imports.backupStatus(), day: want.day, savedAt: want.savedAt, days, lists: lists(await backup.revision(want.version)) });
     }

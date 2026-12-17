@@ -8,8 +8,12 @@ import { toNum } from './util.js';
 // topics: TikTok One's User insight list. Kept apart from hashtags so importing one page doesn't replace the other.
 export const IMPORT_TYPES = ['hashtags', 'topics', 'songs', 'creators', 'videos'];
 // The bookmark's current version (its `v`). Older bookmarks still import; the import page asks to replace them.
-export const BOOKMARK_VERSION = 3;
+export const BOOKMARK_VERSION = 4;
 const MAX_CARDS = 200;
+// Pulls of the same list on the same day stack up to this many items; the next day starts fresh.
+const MAX_STACKED = 600;
+/** The Malaysia calendar day of a time, e.g. "2026-12-17". */
+export const myDay = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
 
 // ── Sanitising what the browser sent ────────────────────────────────
 const str = (v, max = 300) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -54,6 +58,8 @@ export function sanitizePayload(body) {
     cards: cleanCards(p.cards, MAX_CARDS),
     // A second list the bookmark found beside the main one (e.g. TikTok One's video cards).
     extraCards: cleanCards(p.extraCards, 60),
+    // Filters picked on the page (a search word, a category), so stacked pulls can be told apart. Bookmark v4+.
+    filters: [...new Set(strList(p.filters, 16, (s) => str(s, 60).replace(/\s+/g, ' ').trim()))],
   };
 }
 
@@ -334,6 +340,17 @@ export function parseImport(payload, type = detectType(payload) || 'songs') {
   return { type, items };
 }
 
+// ── Stacking pulls ──────────────────────────────────────────────────
+const keyOf = (it) => String(it.id || (it.name || it.title || '').toLowerCase() + '|' + (typeof it.author === 'string' ? it.author : it.author?.handle || ''));
+const viewsOf = (it) => it.views || it.stats?.views || 0;
+/** The newest pull wins for an item seen twice. Sorted by views when the lists have them, else newest pull first. */
+export function stackItems(fresh, older) {
+  const seen = new Set(fresh.map(keyOf));
+  const all = [...fresh, ...older.filter((it) => !seen.has(keyOf(it)))];
+  if (all.filter((it) => viewsOf(it) > 0).length >= all.length * 0.8) all.sort((a, b) => viewsOf(b) - viewsOf(a));
+  return all.slice(0, MAX_STACKED).map((it, i) => ({ ...it, rank: i + 1 }));
+}
+
 // ── Storage ─────────────────────────────────────────────────────────
 // { hashtags: { items, importedAt, region, period, pageUrl }, songs: …, creators: …, videos: …, lastRaw }
 // `backup` (optional, from gistBackup.js) keeps a copy off this machine, for hosts that wipe their disk.
@@ -392,15 +409,27 @@ export function createImportStore(file, backup = null) {
     get: () => state,
     /** 'ok', 'off' (no backup set up) or 'failed'. */
     backupStatus: () => (!backup ? 'off' : backupError ? 'failed' : 'ok'),
+    /**
+     * Saves a pull. Pulls of the same list on the same Malaysia day stack (e.g. the "anime" list, then
+     * the "travel" list); the first pull of a new day starts fresh. Earlier days stay in the backup's history.
+     * Returns this pull's items, and how many the stacked list now holds from how many pulls.
+     */
     async save(payload, type) {
       const { items } = parseImport(payload, type);
       if (items.length) {
-        state[type] = { items, importedAt: new Date().toISOString(), capturedAt: payload.capturedAt, region: payload.region, period: payload.period, pageUrl: payload.pageUrl };
+        const now = new Date().toISOString();
+        const prev = state[type];
+        const stack = prev?.items?.length && myDay(prev.importedAt) === myDay(now);
+        const pulls = stack ? [...(prev.pulls || [{ at: prev.importedAt, count: prev.items.length, filters: [] }])] : [];
+        pulls.push({ at: now, count: items.length, filters: payload.filters || [] });
+        const fresh = items.map((it) => ({ ...it, listRank: it.rank, pulledAt: now }));
+        const older = stack ? prev.items.map((it) => ({ ...it, listRank: it.listRank ?? it.rank, pulledAt: it.pulledAt || pulls[0].at })) : [];
+        state[type] = { items: stackItems(fresh, older), pulls: pulls.slice(-50), importedAt: now, capturedAt: payload.capturedAt, region: payload.region, period: payload.period, pageUrl: payload.pageUrl };
       }
       // Keep the last raw capture so parsing problems can be diagnosed and fixed.
       state.lastRaw = { type, ...payload };
       await persist();
-      return { type, items };
+      return { type, items, total: state[type]?.items.length || 0, pulls: items.length ? state[type].pulls.length : 0 };
     },
     async clear(type) {
       delete state[type];

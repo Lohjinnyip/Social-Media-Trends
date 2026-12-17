@@ -79,7 +79,7 @@ function importChip() {
 function importLabel(type) {
   const m = state.trends?.imports?.[type];
   if (!m) return '';
-  return [m.region || 'region not shown', m.period && `${m.period} days`, `imported ${ago(m.importedAt)}`].filter(Boolean).join(' · ');
+  return [m.region || 'region not shown', m.period && `${m.period} days`, m.pulls > 1 && `${m.pulls} pulls stacked`, `imported ${ago(m.importedAt)}`].filter(Boolean).join(' · ');
 }
 
 function renderStatus() {
@@ -237,14 +237,14 @@ function renderHashtags() {
   const creators = state.trends.creators || [];
   const derived = state.hashtags || [];
   let html = '';
-  const tagList = (list) => `<div class="tags">${list.slice(0, 30).map((h) =>
+  const tagList = (list, max = 30) => `<div class="tags">${list.slice(0, max).map((h) =>
     `<a class="htag official" target="_blank" rel="noopener"${h.category ? ` title="${esc(h.category)}"` : ''} href="https://www.tiktok.com/tag/${encodeURIComponent(h.name)}">#${esc(h.name)}${h.posts ? `<small>${fmt(h.posts)} posts</small>` : h.views ? `<small>${fmt(h.views)} views</small>` : ''}</a>`).join('')}</div>`;
   if (official.length) {
     const label = state.providers.tiktok.connected && state.sources.tiktokTrends?.updatedAt ? 'Malaysia, 7 days' : importLabel('hashtags');
     html += `<div class="subhead">TikTok trending hashtags · ${esc(label)}</div>${tagList(official)}`;
   }
   const topics = state.trends.topics || [];
-  if (topics.length) html += `<div class="subhead">TikTok One trending topics · ${esc(importLabel('topics'))}</div>${tagList(topics)}`;
+  if (topics.length) html += `<div class="subhead">TikTok One trending topics · ${esc(importLabel('topics'))}</div>${tagList(topics, state.trends.imports?.topics?.pulls > 1 ? 60 : 30)}`;
   if (creators.length) {
     html += `<div class="subhead">TikTok creators · ${esc(importLabel('creators'))}</div><div class="tags">${creators.slice(0, 20).map((c) =>
       `<a class="htag official" target="_blank" rel="noopener" href="${esc(c.url)}" title="${esc(c.handle ? '@' + c.handle : c.name)}">${esc(c.name)}${c.followers ? `<small>${fmt(c.followers)}</small>` : ''}</a>`).join('')}</div>`;
