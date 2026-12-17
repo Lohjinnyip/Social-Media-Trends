@@ -167,15 +167,17 @@ function aggregateSounds() {
     .slice(0, 80);
 }
 
-function aggregateHashtags() {
+/** The hashtags most used by the dashboard's videos: fetched ones and TikTok videos pulled with the bookmark. */
+function aggregateHashtags(videos) {
   const skip = new Set(['fyp', 'foryou', 'foryoupage', 'fypシ', 'viral', 'fy', 'xyzbca', 'trending', 'reels', 'tiktok']);
   const map = new Map();
-  for (const v of ['tiktok', 'instagram', 'facebook', 'youtube'].flatMap(videosOf)) {
-    for (const h of new Set(v.hashtags)) {
+  for (const v of Object.values(videos).flat()) {
+    for (const h of new Set((v.hashtags || []).map((x) => String(x).toLowerCase()))) {
       if (skip.has(h)) continue;
-      const e = map.get(h) || { name: h, videos: 0, views: 0 };
+      const e = map.get(h) || { name: h, videos: 0, views: 0, platforms: [] };
       e.videos += 1;
-      e.views += v.stats.views;
+      e.views += v.stats?.views || 0;
+      if (!e.platforms.includes(v.platform)) e.platforms.push(v.platform);
       map.set(h, e);
     }
   }
@@ -196,6 +198,7 @@ function importedVideos() {
 }
 
 function snapshot() {
+  const videos = { tiktok: [...videosOf('tiktok'), ...importedVideos()], instagram: videosOf('instagram'), facebook: videosOf('facebook'), youtube: videosOf('youtube') };
   return {
     serverTime: new Date().toISOString(),
     providers: {
@@ -214,7 +217,7 @@ function snapshot() {
       ]),
     ),
     news: data.news.payload?.items || [],
-    videos: { tiktok: [...videosOf('tiktok'), ...importedVideos()], instagram: videosOf('instagram'), facebook: videosOf('facebook'), youtube: videosOf('youtube') },
+    videos,
     searchTrends: data.searchTrends.payload || [],
     jobs: mergeJobs(Object.keys(JOB_SOURCES).map((n) => (Array.isArray(data[`jobs_${n}`].payload) ? data[`jobs_${n}`].payload : []))),
     jobQueries: config.jobs.queries,
@@ -232,7 +235,7 @@ function snapshot() {
       })),
     },
     sounds: aggregateSounds(),
-    hashtags: aggregateHashtags(),
+    hashtags: aggregateHashtags(videos),
   };
 }
 

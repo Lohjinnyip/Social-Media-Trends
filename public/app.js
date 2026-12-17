@@ -410,8 +410,10 @@ function renderHashtags() {
       `<a class="htag official" target="_blank" rel="noopener" href="${esc(c.url)}" title="${esc(c.handle ? '@' + c.handle : c.name)}">${esc(c.name)}${c.followers ? `<small>${fmt(c.followers)}</small>` : ''}</a>`).join('')}</div>`;
   }
   if (derived.length) {
-    html += `<div class="subhead">In current trending videos</div><div class="tags">${derived.slice(0, 30).map((h) =>
-      `<span class="htag">#${esc(h.name)}<small>${h.videos}</small></span>`).join('')}</div>`;
+    // Which videos were counted: YouTube's chart, TikTok pulls, … (the number on a chip is how many use the tag).
+    const from = [...new Set(derived.flatMap((h) => h.platforms || []))].map((p) => (p === 'tiktok' ? 'TikTok pulls' : PLATFORM_NAMES[p] || p));
+    html += `<div class="subhead">In current trending videos${from.length ? ` · ${esc(from.join(' + '))}` : ''}</div><div class="tags">${derived.slice(0, 30).map((h) =>
+      `<span class="htag" title="Used in ${h.videos} video${h.videos === 1 ? '' : 's'}${h.views ? ` · ${fmt(h.views)} views` : ''}${h.platforms?.length ? ` · ${esc(h.platforms.map((p) => PLATFORM_NAMES[p] || p).join(', '))}` : ''}">#${esc(h.name)}<small>${h.videos}</small></span>`).join('')}</div>`;
   }
   if (!state.providers.tiktok.connected) {
     html += `<div class="subhead">TikTok · free import from Creative Center</div><div class="cc-links">
