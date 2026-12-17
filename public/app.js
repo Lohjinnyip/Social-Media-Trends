@@ -48,8 +48,11 @@ const saveUi = () => { try { localStorage.setItem('pulse-ui', JSON.stringify(ui)
 // ── Rendering ────────────────────────────────────────────────────────
 const LABEL = { news: 'News', tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook', youtube: 'YouTube', tiktokTrends: 'TikTok trends', searchTrends: 'Google Trends' };
 const PLATFORMS = ['tiktok', 'instagram', 'facebook', 'youtube'];
-const CC = 'https://ads.tiktok.com/business/creativecenter/inspiration/popular';
-const CC_PAGES = { hashtags: `${CC}/hashtag/pc/en`, songs: `${CC}/music/pc/en`, creators: `${CC}/creator/pc/en`, videos: `${CC}/pc/en` };
+// The two pages to import from each day (step 2 of the import pop-up).
+const CC_PAGES = {
+  insight: 'https://ads.tiktok.com/creative/inspiration/user-insight?region=row',
+  hashtags: 'https://ads.tiktok.com/creative/creativeCenter/trends/hashtag?region=MY&period=7',
+};
 const JOB_SITES = { jobstreet: 'JobStreet', linkedin: 'LinkedIn', indeed: 'Indeed', google: 'Google Jobs', careerjet: 'Careerjet' };
 for (const [k, v] of Object.entries(JOB_SITES)) LABEL[`jobs_${k}`] = v;
 
@@ -506,6 +509,9 @@ async function buildBookmarklet() {
 async function openImportDialog() {
   // Rebuilt every time, so the button never holds an older version of the bookmark.
   $('#ttBookmarklet').href = await buildBookmarklet();
+  // Each bookmark sends to the dashboard it came from; a different name keeps the online one apart.
+  const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  $('#ttBookmarklet').textContent = local ? '📥 Send to Social Pulse' : '📥 Send to Social Pulse (online)';
   $('#ttDialog').showModal();
 }
 $('#ttBookmarklet').addEventListener('click', (e) => {

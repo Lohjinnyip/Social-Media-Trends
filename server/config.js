@@ -18,6 +18,9 @@ export const config = {
   refreshPassword: env.REFRESH_PASSWORD?.trim() || '',
   hosted: !!env.RENDER || env.NODE_ENV === 'production',
 
+  // Backup of TikTok imports in a private GitHub Gist (token needs the "gist" permission).
+  importBackup: { token: env.GITHUB_TOKEN?.trim() || '', gistId: env.GIST_ID?.trim() || '' },
+
   refresh: {
     newsMs: minutes(env.NEWS_REFRESH_MINUTES, 3),
     socialMs: minutes(env.SOCIAL_REFRESH_MINUTES, 720),

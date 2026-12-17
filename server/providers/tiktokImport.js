@@ -334,16 +334,47 @@ export function parseImport(payload, type = detectType(payload) || 'songs') {
 
 // ── Storage ─────────────────────────────────────────────────────────
 // { hashtags: { items, importedAt, region, period, pageUrl }, songs: …, creators: …, videos: …, lastRaw }
-export function createImportStore(file) {
+// `backup` (optional, from gistBackup.js) keeps a copy off this machine, for hosts that wipe their disk.
+export function createImportStore(file, backup = null) {
   let state = {};
+  let backupError = null;
+  let queue = Promise.resolve();
+  const newest = (st) => Math.max(0, ...IMPORT_TYPES.map((t) => Date.parse(st?.[t]?.importedAt) || 0));
+  // Writes run one after another so an older save can never land after a newer one.
+  const persist = () => (queue = queue.then(async () => {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify(state)).catch((e) => console.error('[tiktok import] save failed:', e.message));
+    if (!backup) return;
+    try {
+      await backup.save(state);
+      backupError = null;
+    } catch (e) {
+      backupError = e.message;
+      console.error('[tiktok import] backup failed:', e.message);
+    }
+  }));
   return {
     async load() {
       try {
         state = JSON.parse(await readFile(file, 'utf8')) || {};
         console.log('Loaded TikTok imports from', path.basename(file));
       } catch {}
+      if (!backup) return;
+      try {
+        const saved = await backup.load();
+        if (saved && newest(saved) > newest(state)) {
+          state = saved;
+          await writeFile(file, JSON.stringify(state)).catch(() => {});
+          console.log('Loaded TikTok imports from the backup gist');
+        }
+      } catch (e) {
+        backupError = e.message;
+        console.error('[tiktok import] could not read the backup:', e.message);
+      }
     },
     get: () => state,
+    /** 'ok', 'off' (no backup set up) or 'failed'. */
+    backupStatus: () => (!backup ? 'off' : backupError ? 'failed' : 'ok'),
     async save(payload, type) {
       const { items } = parseImport(payload, type);
       if (items.length) {
@@ -351,13 +382,12 @@ export function createImportStore(file) {
       }
       // Keep the last raw capture so parsing problems can be diagnosed and fixed.
       state.lastRaw = { type, ...payload };
-      await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, JSON.stringify(state));
+      await persist();
       return { type, items };
     },
     async clear(type) {
       delete state[type];
-      await writeFile(file, JSON.stringify(state)).catch(() => {});
+      await persist();
     },
   };
 }

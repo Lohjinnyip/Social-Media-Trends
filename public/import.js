@@ -12,7 +12,9 @@ function media(url) {
 const NAMES = { hashtags: 'hashtags', songs: 'songs', creators: 'creators', videos: 'videos' };
 
 let payload = null;
-let password = '';
+// Remembered in this browser after it works once, so daily imports don't ask again.
+const PW_KEY = 'socialPulseImportPassword';
+let password = localStorage.getItem(PW_KEY) || '';
 
 function readHash() {
   if (location.hash.length < 2) return null;
@@ -54,10 +56,13 @@ async function send(type) {
       body: JSON.stringify({ payload, type, password }),
     }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })).catch(() => null);
     if (res?.status !== 401) break;
-    const entered = prompt(`${password ? 'Wrong password. ' : ''}Enter the dashboard's refresh password to import:`);
+    const wrong = !!password;
+    localStorage.removeItem(PW_KEY);
+    const entered = prompt(`${wrong ? 'Wrong password. ' : ''}Enter the dashboard's refresh password to import:`);
     if (!entered) return show('Not imported', 'A password is needed to import on this dashboard.', false);
     password = entered.trim();
   }
+  if (res && res.status !== 401 && password) localStorage.setItem(PW_KEY, password);
   if (!res) return show('Not imported', 'Could not reach the dashboard. Is it running (npm start)?', false);
 
   // A blocked page (e.g. Top Ads) can't be saved as any type, so hide the type picker.
@@ -77,7 +82,8 @@ async function send(type) {
   const old = res.oldBookmark
     ? ' ⚠ Your bookmark is an old version, so some details are missing. Refresh the dashboard, open "How to import TikTok trends", delete the old bookmark and drag the new one in.'
     : '';
-  show(`✓ Imported ${res.count} TikTok ${NAMES[res.type]}${plus}`, `${where ? where + '. ' : ''}They're on your dashboard now.${notMY}${old} Wrong type? Pick another below.`, true);
+  const lost = { off: ' ⚠ This online dashboard has no backup set up, so this list will disappear the next time the server restarts. Set GITHUB_TOKEN on the host (see README).', failed: ' ⚠ The backup copy could not be saved, so this list may disappear the next time the server restarts.' }[res.backup] || '';
+  show(`✓ Imported ${res.count} TikTok ${NAMES[res.type]}${plus}`, `${where ? where + '. ' : ''}They're on your dashboard now.${notMY}${old}${lost} Wrong type? Pick another below.`, true);
   $('#preview').innerHTML = (res.preview || []).map((it) => row(res.type, it)).join('');
 }
 

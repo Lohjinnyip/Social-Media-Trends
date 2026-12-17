@@ -64,6 +64,16 @@ else {
 if (config.apifyToken) ok(`JobStreet / LinkedIn / Indeed use your APIFY_TOKEN (${config.jobs.sources.filter((s) => ['jobstreet', 'linkedin', 'indeed'].includes(s)).join(', ') || 'none enabled'})`);
 else skip('JobStreet / LinkedIn / Indeed need APIFY_TOKEN');
 
+console.log('\nTikTok import backup (GitHub Gist)');
+if (!config.importBackup.token) (config.hosted ? bad : skip)('GITHUB_TOKEN not set: imports are lost when a free host restarts');
+else {
+  const { res, body } = await json('https://api.github.com/user', { headers: { Authorization: `Bearer ${config.importBackup.token}`, 'User-Agent': 'social-pulse-dashboard' } });
+  const scopes = res.headers.get('x-oauth-scopes');
+  if (!res.ok) bad(`GitHub token: ${body.message || res.status}`);
+  else if (scopes && !/\bgist\b/.test(scopes)) bad('GitHub token works but lacks the "gist" permission');
+  else ok(`GitHub token valid (${body.login})${config.importBackup.gistId ? ', GIST_ID set' : ''}`);
+}
+
 console.log('\nMeta Graph API (optional)');
 for (const [label, token] of [['Instagram', config.instagram.graphToken], ['Facebook', config.facebook.graphToken]]) {
   if (!token) { skip(`${label} token not set`); continue; }

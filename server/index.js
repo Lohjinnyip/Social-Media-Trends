@@ -14,6 +14,7 @@ import { fetchYouTube, youtubeStatus } from './providers/youtube.js';
 import { fetchSearchTrends } from './providers/searchTrends.js';
 import { JOB_SOURCES, JOB_FETCHERS, jobSourceStatus, mergeJobs } from './providers/jobs.js';
 import { costSummary } from './cost.js';
+import { createGistBackup } from './providers/gistBackup.js';
 import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLikeVideos, IMPORT_TYPES, BOOKMARK_VERSION } from './providers/tiktokImport.js';
 import { scoreVideo } from './providers/util.js';
 
@@ -21,7 +22,7 @@ const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const CACHE_FILE = process.env.CACHE_FILE || path.join(ROOT, 'data', 'cache.json');
 const IMPORT_FILE = process.env.TIKTOK_IMPORT_FILE || path.join(ROOT, 'data', 'tiktok-import.json');
 // Lists you send from TikTok Creative Center with the "Send to Social Pulse" bookmark.
-const imports = createImportStore(IMPORT_FILE);
+const imports = createImportStore(IMPORT_FILE, createGistBackup(config.importBackup));
 const imported = (type) => imports.get()[type]?.items || [];
 
 // ── Sources ──────────────────────────────────────────────────────────
@@ -326,7 +327,9 @@ app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPas
     if (!items.length) return res.status(422).json({ error: `Could not read any ${type} from that page.`, type, detected });
     console.log(`[tiktok import] ${items.length} ${type} (${payload.region || 'region unknown'})`);
     broadcast();
-    res.json({ type, detected, count: items.length, region: payload.region, period: payload.period, also, oldBookmark: payload.v < BOOKMARK_VERSION, preview: items.slice(0, 12) });
+    res.json({ type, detected, count: items.length, region: payload.region, period: payload.period, also, oldBookmark: payload.v < BOOKMARK_VERSION,
+      // On a host that wipes its disk, an import without a backup is lost at the next restart.
+      backup: config.hosted || imports.backupStatus() !== 'off' ? imports.backupStatus() : 'local', preview: items.slice(0, 12) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

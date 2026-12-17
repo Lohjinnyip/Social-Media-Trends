@@ -55,8 +55,10 @@ There is no free, official TikTok API for trending videos. TikTok's Research API
 
 1. On the dashboard, click **📥** on the *TikTok import* chip, or **How to import TikTok trends** in the hashtags panel.
 2. Show your bookmarks bar (Ctrl+Shift+B) and drag **📥 Send to Social Pulse** onto it. You only do this once.
-3. Each day, open a Creative Center list (Hashtags, Songs, Creators or Videos), set the region to **Malaysia**, and press *View more* until the whole list shows.
+3. Each day, open a Creative Center list (Hashtags, Songs, Creators or Videos), set the region to **Malaysia**, and press *View more* until the whole list shows. With a TikTok One account, its *Insight Spotlight → User insight* page (Malaysia) also works: one click imports its topic list and the trending videos beside it.
 4. Click the bookmark. A tab opens showing what was imported, and the dashboard updates live. Repeat for each list.
+
+Click an imported video's picture to play it in the dashboard. The pop-up also links to the creator's TikTok page and to the video on TikTok.
 
 How it works:
 
@@ -65,7 +67,19 @@ How it works:
 - Imported hashtags and creators appear in the hashtags panel. Songs appear under *Sounds & music*, with "original sound" entries filed under *Original / SFX*. Videos appear in the TikTok video grid.
 - Each list type keeps its latest import.
 - The bookmark sends raw text and links. The dashboard does the parsing in `server/providers/tiktokImport.js`, so if TikTok changes its page, that parser can be fixed without reinstalling the bookmark. The last raw capture is kept in the same file to help with that.
-- If `REFRESH_PASSWORD` is set, importing asks for it too.
+- If `REFRESH_PASSWORD` is set, importing asks for it too. The import page remembers it in that browser after it works once.
+
+#### Importing into the online dashboard
+
+A bookmark sends to the dashboard it was dragged from. For the online dashboard, open its import pop-up and drag that button in too: it is named **📥 Send to Social Pulse (online)** so it doesn't get confused with your local one.
+
+- Set `REFRESH_PASSWORD` on the host. Online, importing is off until it is set.
+- Free hosts such as Render's free plan wipe their disk on every restart, redeploy and sleep, which would delete your imports. To keep them, set `GITHUB_TOKEN` on the host and the dashboard keeps a copy in a private GitHub Gist, which it reads back when it starts:
+  1. On GitHub, open **Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic)**.
+  2. Name it "Social Pulse backup", choose **No expiration** (or a date you'll remember), tick only **gist**, and generate it.
+  3. In Render, open the service → **Environment** → add `GITHUB_TOKEN` with the token. The site restarts on its own.
+  4. After the first import, the server log shows the gist's id. Setting it as `GIST_ID` is optional; it only saves a lookup at startup.
+- `npm run check` tests the token. The import page warns when an online import has no backup.
 
 ## Where the data comes from
 
@@ -161,6 +175,7 @@ server/
     apify.js          Starts an Apify actor and waits for its dataset
     tiktok.js         Trending videos + Creative Center trends
     tiktokImport.js   Parses lists sent by the Creative Center import bookmark
+    gistBackup.js     Keeps a copy of the imports in a private GitHub Gist (optional)
     instagram.js      Reels via Apify, or Meta Graph API fallback
     facebook.js       Page videos via Apify, or Meta Graph API fallback
     youtube.js        YouTube Data API: Malaysia trending chart + music
