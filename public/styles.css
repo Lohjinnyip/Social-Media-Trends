@@ -265,3 +265,8 @@ dialog.vid iframe.wide { aspect-ratio: 16 / 9; }
 .vcard .author a:hover { text-decoration: underline; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 dialog.vid .vid-actions a.btn { text-decoration: none; }
+
+/* Notes under the import steps: where the backup is. */
+.tt-notes { margin: 6px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+.tt-notes li { margin: 3px 0; }
+.tt-notes a { color: var(--text); }

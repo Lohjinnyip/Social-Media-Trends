@@ -514,7 +514,7 @@ async function openImportDialog() {
   $('#ttBookmarklet').href = await buildBookmarklet();
   // Each bookmark sends to the dashboard it came from; a different name keeps the online one apart.
   const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
-  $('#ttBookmarklet').textContent = local ? '📥 Send to Social Pulse' : '📥 Send to Social Pulse (online)';
+  $('#ttBookmarklet').textContent = $('#ttName').textContent = local ? '📥 Send to Social Pulse' : '📥 Send to Social Pulse (online)';
   $('#ttDialog').showModal();
 }
 $('#ttBookmarklet').addEventListener('click', (e) => {
