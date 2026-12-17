@@ -8,7 +8,7 @@ import { toNum } from './util.js';
 // topics: TikTok One's User insight list. Kept apart from hashtags so importing one page doesn't replace the other.
 export const IMPORT_TYPES = ['hashtags', 'topics', 'songs', 'creators', 'videos'];
 // The bookmark's current version (its `v`). Older bookmarks still import; the import page asks to replace them.
-export const BOOKMARK_VERSION = 7;
+export const BOOKMARK_VERSION = 8;
 const MAX_CARDS = 200;
 // Pulls stack up to this many items. Untagged pulls last until the next day; each tag keeps its newest pull for a week.
 const MAX_STACKED = 600;
@@ -103,6 +103,8 @@ function cleanCards(list, max) {
         ? { title: str(m.title, 200).trim(), author: str(m.author, 200).trim(), id: /^\d{5,20}$/.test(String(m.id)) ? String(m.id) : null, original: !!m.original }
         : null)),
       user: str(c?.meta?.user, 60).trim() || null,
+      // The whole caption from the page data (the card prints it in several lines).
+      caption: str(c?.meta?.caption, 2200).trim() || null,
       // The video file on TikTok's media servers (signed; it usually stops working after about a day).
       video: /^https:\/\/[^/]+\.(tiktokcdn(-us|-eu)?\.com|tiktokv\.com|byteoversea\.com)\//.test(String(c?.meta?.video || '')) ? httpUrl(c.meta.video) && str(c.meta.video, 2000) : null,
       keys: strList(c?.meta?.keys, 200, (k) => str(k, 80)),
@@ -274,6 +276,17 @@ function soundOf(m) {
   };
 }
 
+/**
+ * The whole caption from the page data, if it's really this card's caption: it must contain
+ * the start of the longest line printed on the card (that line is one of its paragraphs).
+ */
+function fullCaption(full, shown) {
+  if (!full || !shown || full.length <= shown.length) return null;
+  const squash = (s) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const start = squash(shown).replace(/(\.\.\.|…)$/, '').slice(0, 40);
+  return start.length >= 8 && squash(full).includes(start) ? full : null;
+}
+
 function parseVideo(card, read) {
   const link = tiktokLink(card.links, /\/video\/\d+/) || card.frames.find((u) => /tiktok\.com\/embed/.test(u)) || tiktokLink(card.links, /./);
   const id = link?.match(/(?:video|embed\/v2|embed)\/(\d{8,})/)?.[1] || card.meta?.ids?.[0];
@@ -291,7 +304,8 @@ function parseVideo(card, read) {
   const fIdx = card.lines.findIndex((l) => /^[\d.,]+\s*[KMB]?\s+followers?$/i.test(l));
   const creator = handle || card.meta?.user || (fIdx > 0 && read.textLines.includes(card.lines[fIdx - 1]) ? card.lines[fIdx - 1] : null);
   const rest = read.textLines.filter((l) => l !== creator && !/^@/.test(l));
-  const caption = link ? rest.sort((a, b) => b.length - a.length)[0] || '' : rest.join(' · ');
+  const shown = link ? rest.sort((a, b) => b.length - a.length)[0] || '' : rest.join(' · ');
+  const caption = fullCaption(card.meta?.caption, shown) || shown;
   if (!link && !creator && !caption) return null;
   // Images: the video cover, a decorative frame, then the creator's avatar.
   const cover = card.images.find((u) => !/-avt-|savltmreo6/.test(u)) || null;

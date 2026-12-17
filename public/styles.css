@@ -294,3 +294,13 @@ dialog.vid:has(iframe.wide) .vid-body { grid-template-columns: minmax(0, 1fr) 32
 dialog.vid video { display: block; width: 100%; aspect-ratio: 9 / 16; max-height: 72vh; border-radius: 10px; background: #000; }
 dialog.vid iframe[hidden], dialog.vid video[hidden], .vid-note[hidden] { display: none; }
 .vid-note { font-size: 12px; margin: 0 0 8px; }
+
+/* Video pop-up: each hashtag with its popularity from the pulled lists. */
+.vs-tags { display: grid; gap: 8px; }
+.vs-tag { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.vs-tag .htag { cursor: pointer; color: inherit; font: inherit; font-size: 12.5px; }
+.vs-tag .vs-link { margin: 0; padding: 0 4px; text-decoration: none; }
+.vs-pop { font-size: 12px; line-height: 1.4; color: var(--text, inherit); }
+.vs-pop.muted { color: var(--muted); }
+p.vs-pop { margin: 4px 0 0; }
+#vsCaption { max-height: 260px; overflow-y: auto; }

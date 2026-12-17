@@ -132,12 +132,15 @@
       if (!props || typeof props !== 'object') continue;
       const found = { ids: [], music: [], links: [], user: '' };
       const seen = new Set();
-      const visit = (o, depth) => {
+      // `other`: inside a sound or creator object, whose title/desc isn't the video's caption.
+      const visit = (o, depth, other) => {
         if (!o || typeof o !== 'object' || seen.has(o) || depth > 4 || seen.size > 2000 || o.$$typeof || o.nodeType || o === window) return;
         seen.add(o);
         for (const k of Object.keys(o).slice(0, 80)) {
           let v;
           try { v = o[k]; } catch { continue; }
+          // The whole caption, paragraphs included (the card prints it in several lines).
+          if (!other && typeof v === 'string' && /^(title|desc|description|caption|content|text|video_?(desc|title|caption)|item_?(desc|title))$/i.test(k) && v.trim().length > (found.caption || '').length) found.caption = v.trim();
           // Video-named fields first; a bare "id" could be the creator's.
           if ((typeof v === 'string' || typeof v === 'number') && /^(item_?id|video_?id|aweme_?id|vid|id)$/i.test(k) && LONG_ID.test(String(v))) found.ids[/^(id|vid)$/i.test(k) ? 'push' : 'unshift'](String(v));
           // The video file itself (TikTok One's "videoLink"), so the dashboard can play it without TikTok's embed.
@@ -151,11 +154,11 @@
               const author = v.author || v.authorName || v.author_name || v.artist || v.owner_nickname || '';
               if (typeof title === 'string') found.music.push({ title, author: typeof author === 'string' ? author : '', id: String(v.id || v.music_id || v.musicId || v.id_str || ''), original: !!(v.original || v.is_original || v.isOriginal) });
             }
-            visit(v, depth + 1);
+            visit(v, depth + 1, other || /music|sound|song|audio|author|user|creator|owner|account|profile/i.test(k));
           }
         }
       };
-      visit(props, 0);
+      visit(props, 0, false);
       if (withKeys && level < 4) {
         for (const k of Object.keys(props).slice(0, 15)) {
           out.keys.push(`${level}:${k}`);
@@ -174,6 +177,7 @@
         out.links = [...new Set(found.links)].slice(0, 4);
         out.user = found.user;
         out.video = found.video || '';
+        out.caption = (found.caption || '').slice(0, 2200);
         break;
       }
     }
@@ -216,7 +220,7 @@
   const pageText = text(document.body).slice(0, 20000);
   const payload = {
     // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-    v: 7,
+    v: 8,
     filters,
     audience,
     pageUrl: location.href,

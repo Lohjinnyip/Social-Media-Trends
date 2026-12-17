@@ -222,10 +222,15 @@ function showVideoDetails(v) {
   $('#vsCaption').textContent = caption || 'No caption.';
   $('#vsTagCount').textContent = tags.length ? `· ${tags.length}` : '';
   $('#vsTags').innerHTML = tags.length
-    ? tags.map((t) => `<button type="button" class="htag" data-copy-text="#${esc(t)}" title="Copy #${esc(t)}">#${esc(t)}</button>`).join('')
+    ? tags.map((t) => {
+      const pop = tagPopularity(t);
+      return `<div class="vs-tag"><button type="button" class="htag${pop.hot ? ' official' : ''}" data-copy-text="#${esc(t)}" title="Copy #${esc(t)}">#${esc(t)}</button>`
+        + `<span class="vs-pop${pop.lines.length ? '' : ' muted'}">${pop.lines.length ? pop.lines.map(esc).join('<br>') : 'Not in your trend lists'}</span>`
+        + `<a class="vs-link" href="https://www.tiktok.com/tag/${encodeURIComponent(t)}" target="_blank" rel="noopener" title="#${esc(t)} on TikTok">↗</a></div>`;
+    }).join('')
     : '<span class="muted">No hashtags in the caption.</span>';
   $('#vsSound').innerHTML = s
-    ? `<p class="vs-text">♪ <b>${esc(s.title)}</b>${s.author ? ` · ${esc(s.author)}` : ''}${s.original ? ' <span class="tag orig">Original / SFX</span>' : ''}</p>${safeLink(s.url) ? `<a class="vs-link" href="${esc(s.url)}" target="_blank" rel="noopener">Open sound on ${PLATFORM_NAMES[v.platform]} ↗</a>` : ''}`
+    ? `<p class="vs-text">♪ <b>${esc(s.title)}</b>${s.author ? ` · ${esc(s.author)}` : ''}${s.original ? ' <span class="tag orig">Original / SFX</span>' : ''}</p>${soundPopularity(s) ? `<p class="vs-pop">${esc(soundPopularity(s))}</p>` : ''}${safeLink(s.url) ? `<a class="vs-link" href="${esc(s.url)}" target="_blank" rel="noopener">Open sound on ${PLATFORM_NAMES[v.platform]} ↗</a>` : ''}`
     : `<p class="muted vs-text">${v.platform === 'tiktok'
       ? "TikTok One doesn't share the sound. To copy it, open the video on TikTok and tap the sound name."
       : 'No sound information for this video.'}</p>`;
@@ -233,6 +238,27 @@ function showVideoDetails(v) {
   document.querySelectorAll('#vidDialog [data-copy]').forEach((b) => (b.hidden = !vidCopy[b.dataset.copy]));
 }
 const safeLink = (u) => /^https:\/\//i.test(u || '');
+// How popular a hashtag is, from the lists already pulled: Creative Center's trending hashtags,
+// TikTok One's topics (per audience tag) and the videos on the dashboard. `hot`: in a trend list.
+function tagPopularity(name) {
+  const n = name.toLowerCase();
+  const same = (h) => (h.name || '').toLowerCase() === n;
+  const views = (h) => (h.views ? ` · ${fmt(h.views)} views` : h.posts ? ` · ${fmt(h.posts)} posts` : '');
+  const lines = [];
+  for (const h of (state.trends.hashtags || []).filter(same)) lines.push(`🔥 #${h.listRank || h.rank} trending hashtag${h.tag ? ` in ${h.tag}` : ''}${views(h)}`);
+  for (const h of (state.trends.topics || []).filter(same)) lines.push(`🔥 #${h.listRank || h.rank} TikTok One topic${h.tag ? ` in ${h.tag}` : ''}${views(h)}`);
+  const hot = lines.length > 0;
+  const d = (state.hashtags || []).find(same);
+  if (d?.videos) lines.push(`In ${d.videos} dashboard video${d.videos === 1 ? '' : 's'}${d.views ? ` · ${fmt(d.views)} views` : ''}`);
+  return { hot, lines };
+}
+// A sound's place in the pulled sound lists (Creative Center's popular songs, YouTube music).
+function soundPopularity(s) {
+  const t = (s.title || '').toLowerCase();
+  const hit = (state.sounds || []).find((x) => (s.id && String(x.id) === String(s.id)) || (t && (x.title || '').toLowerCase() === t));
+  if (!hit) return '';
+  return [`🔥 #${hit.rank} trending sound`, hit.videos && `in ${hit.videos} dashboard video${hit.videos === 1 ? '' : 's'}`, hit.totalViews && `${fmt(hit.totalViews)} views`].filter(Boolean).join(' · ');
+}
 async function copyText(text, btn) {
   try {
     await navigator.clipboard.writeText(text);
