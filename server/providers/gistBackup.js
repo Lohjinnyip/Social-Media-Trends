@@ -41,13 +41,17 @@ export function createGistBackup({ token, gistId } = {}) {
   return {
     /** The saved imports, or null if there is no backup yet. */
     async load() {
+      return (await this.info())?.state ?? null;
+    },
+    /** The saved imports and when the gist was last saved, or null if there is no backup yet. */
+    async info() {
       if (!(await findGist())) return null;
       const gist = await (await call('GET', `/gists/${id}`)).json();
       const f = gist.files?.[FILE];
       if (!f) return null;
       // Files over ~1 MB come back truncated; read those from their raw address.
       const text = f.truncated ? await (await call('GET', f.raw_url)).text() : f.content;
-      return JSON.parse(text || '{}');
+      return { state: JSON.parse(text || '{}'), savedAt: gist.updated_at };
     },
     async save(state) {
       const files = { [FILE]: { content: JSON.stringify(state) } };

@@ -22,7 +22,8 @@ const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const CACHE_FILE = process.env.CACHE_FILE || path.join(ROOT, 'data', 'cache.json');
 const IMPORT_FILE = process.env.TIKTOK_IMPORT_FILE || path.join(ROOT, 'data', 'tiktok-import.json');
 // Lists you send from TikTok Creative Center with the "Send to Social Pulse" bookmark.
-const imports = createImportStore(IMPORT_FILE, createGistBackup(config.importBackup));
+const backup = createGistBackup(config.importBackup);
+const imports = createImportStore(IMPORT_FILE, backup);
 const imported = (type) => imports.get()[type]?.items || [];
 
 // ── Sources ──────────────────────────────────────────────────────────
@@ -325,6 +326,7 @@ app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPas
       }
     }
     const { items } = await imports.save(payload, type);
+    backupView = null;
     if (!items.length) return res.status(422).json({ error: `Could not read any ${type} from that page.`, type, detected });
     console.log(`[tiktok import] ${items.length} ${type} (${payload.region || 'region unknown'})`);
     broadcast();
@@ -333,6 +335,26 @@ app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPas
       backup: config.hosted || imports.backupStatus() !== 'off' ? imports.backupStatus() : 'local', preview: items.slice(0, 12) });
   } catch (e) {
     res.status(500).json({ error: e.message });
+  }
+});
+
+// What the backup gist holds, for the Backup page (public/backup.html). Read-only, and without the raw
+// capture. Cached briefly so page visits don't spend GitHub's rate limit.
+let backupView = null;
+app.get('/api/import/backup', async (_req, res) => {
+  const lists = (st) => Object.fromEntries(IMPORT_TYPES.filter((t) => st?.[t]?.items?.length).map((t) => {
+    const { items, importedAt, region, period, pageUrl } = st[t];
+    return [t, { items, importedAt, region, period, pageUrl }];
+  }));
+  const local = { source: 'local', status: imports.backupStatus(), lists: lists(imports.get()) };
+  if (!backup) return res.json(local);
+  try {
+    if (!backupView || Date.now() - backupView.at > 30_000) backupView = { at: Date.now(), info: await backup.info() };
+    const { info } = backupView;
+    if (!info) return res.json({ ...local, note: 'No backup saved yet. It is made on the next import.' });
+    res.json({ source: 'gist', status: imports.backupStatus(), savedAt: info.savedAt, lists: lists(info.state) });
+  } catch (e) {
+    res.json({ ...local, error: `Could not read the backup: ${e.message}` });
   }
 });
 

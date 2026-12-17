@@ -83,7 +83,7 @@ async function send(type) {
   const old = res.oldBookmark
     ? ' ⚠ Your bookmark is an old version, so some details are missing. Refresh the dashboard, open "How to import TikTok trends", delete the old bookmark and drag the new one in.'
     : '';
-  const lost = { off: ' ⚠ This online dashboard has no backup set up, so this list will disappear the next time the server restarts. Set GITHUB_TOKEN on the host (see README).', failed: ' ⚠ The backup copy could not be saved, so this list may disappear the next time the server restarts.' }[res.backup] || '';
+  const lost = { ok: ' ✓ Saved to your backup.', off: ' ⚠ This online dashboard has no backup set up, so this list will disappear the next time the server restarts. Set GITHUB_TOKEN on the host (see README).', failed: ' ⚠ The backup copy could not be saved, so this list may disappear the next time the server restarts.' }[res.backup] || '';
   show(`✓ Imported ${res.count} TikTok ${NAMES[res.type]}${plus}`, `${where ? where + '. ' : ''}They're on your dashboard now.${notMY}${old}${lost} Wrong type? Pick another below.`, true);
   $('#preview').innerHTML = (res.preview || []).map((it) => row(res.type, it)).join('');
 }

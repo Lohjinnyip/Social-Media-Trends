@@ -80,6 +80,7 @@ A bookmark sends to the dashboard it was dragged from. For the online dashboard,
   3. In Render, open the service → **Environment** → add `GITHUB_TOKEN` with the token. The site restarts on its own.
   4. After the first import, the server log shows the gist's id. Setting it as `GIST_ID` is optional; it only saves a lookup at startup.
 - `npm run check` tests the token. The import page warns when an online import has no backup.
+- To see what the backup holds, open `/backup.html` (the **📦 See saved backup** button in the import pop-up). It shows the saved videos, topics and hashtags as tables and can download them as JSON.
 
 ## Where the data comes from
 
