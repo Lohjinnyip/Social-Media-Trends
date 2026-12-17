@@ -8,7 +8,7 @@ import { toNum } from './util.js';
 // topics: TikTok One's User insight list. Kept apart from hashtags so importing one page doesn't replace the other.
 export const IMPORT_TYPES = ['hashtags', 'topics', 'songs', 'creators', 'videos'];
 // The bookmark's current version (its `v`). Older bookmarks still import; the import page asks to replace them.
-export const BOOKMARK_VERSION = 5;
+export const BOOKMARK_VERSION = 7;
 const MAX_CARDS = 200;
 // Pulls stack up to this many items. Untagged pulls last until the next day; each tag keeps its newest pull for a week.
 const MAX_STACKED = 600;
@@ -90,7 +90,8 @@ export function tagOf(payload) {
 function cleanCards(list, max) {
   return (Array.isArray(list) ? list : []).slice(0, max).map((c) => ({
     rank: Number.isInteger(c?.rank) && c.rank > 0 && c.rank < 1000 ? c.rank : null,
-    lines: strList(c?.lines, 40, (l) => str(l).trim()),
+    // Long enough for a whole TikTok caption (up to 2,200 characters).
+    lines: strList(c?.lines, 40, (l) => str(l, 2200).trim()),
     // Links on the card, plus tiktok.com links from the page data (the video, the creator).
     links: [...new Set([...strList(c?.links, 8, httpUrl), ...strList(c?.meta?.links, 4, (u) => (/^https:\/\/(www\.)?tiktok\.com\/@/.test(String(u)) ? httpUrl(u) : null))])].slice(0, 12),
     images: strList(c?.images, 4, httpUrl),
@@ -102,6 +103,8 @@ function cleanCards(list, max) {
         ? { title: str(m.title, 200).trim(), author: str(m.author, 200).trim(), id: /^\d{5,20}$/.test(String(m.id)) ? String(m.id) : null, original: !!m.original }
         : null)),
       user: str(c?.meta?.user, 60).trim() || null,
+      // The video file on TikTok's media servers (signed; it usually stops working after about a day).
+      video: /^https:\/\/[^/]+\.(tiktokcdn(-us|-eu)?\.com|tiktokv\.com|byteoversea\.com)\//.test(String(c?.meta?.video || '')) ? httpUrl(c.meta.video) && str(c.meta.video, 2000) : null,
       keys: strList(c?.meta?.keys, 200, (k) => str(k, 80)),
     },
   })).filter((c) => c.lines.length);
@@ -306,6 +309,8 @@ function parseVideo(card, read) {
     author: { handle, name: creator || handle, followers: read.metrics.followers || null },
     thumbnail: cover || avatar,
     thumbnailFallback: cover && avatar ? avatar : null,
+    // Played directly in the dashboard's pop-up while it still works; TikTok's embed player is the fallback.
+    videoUrl: card.meta?.video || null,
     postedAt: null,
     stats,
     sound: soundOf(card.meta?.music?.[0]),

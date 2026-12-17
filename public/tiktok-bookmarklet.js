@@ -140,6 +140,8 @@
           try { v = o[k]; } catch { continue; }
           // Video-named fields first; a bare "id" could be the creator's.
           if ((typeof v === 'string' || typeof v === 'number') && /^(item_?id|video_?id|aweme_?id|vid|id)$/i.test(k) && LONG_ID.test(String(v))) found.ids[/^(id|vid)$/i.test(k) ? 'push' : 'unshift'](String(v));
+          // The video file itself (TikTok One's "videoLink"), so the dashboard can play it without TikTok's embed.
+          else if (typeof v === 'string' && !found.video && /^(video_?link|video_?url|play_?addr|play_?url)$/i.test(k) && /^https:\/\/[^/]+\.(tiktokcdn(-us|-eu)?\.com|tiktokv\.com|byteoversea\.com)\//.test(v)) found.video = v;
           // Links into tiktok.com (the video, the creator) and the creator's name.
           else if (typeof v === 'string' && /(link|url)$/i.test(k) && /^https:\/\/(www\.)?tiktok\.com\/@/.test(v)) found.links.push(v);
           else if (typeof v === 'string' && !found.user && /^(user_?name|unique_?id|nickname|author_?name)$/i.test(k) && v.length <= 60) found.user = v;
@@ -171,6 +173,7 @@
         out.music = found.music.slice(0, 2);
         out.links = [...new Set(found.links)].slice(0, 4);
         out.user = found.user;
+        out.video = found.video || '';
         break;
       }
     }
@@ -181,7 +184,7 @@
   const toCard = (c, i) => ({
     meta: dataOf(c, i < 3),
     rank: found.ranks.get(c) || null,
-    lines: text(c).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 40).map((l) => l.slice(0, 300)),
+    lines: text(c).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 40).map((l) => l.slice(0, 2200)),
     links: [...new Set([...c.querySelectorAll('a[href]'), ...(c.matches('a[href]') ? [c] : [])].map((a) => abs(a.getAttribute('href'))).filter((u) => u && /^https?:/.test(u)))].slice(0, 8),
     images: [...new Set([...c.querySelectorAll('img[src],video[poster]')].map((m) => abs(m.getAttribute('src') || m.getAttribute('poster'))).filter((u) => u && /^https?:/.test(u)))].slice(0, 4),
     frames: [...c.querySelectorAll('iframe[src]')].map((f) => abs(f.getAttribute('src'))).filter(Boolean).slice(0, 2),
@@ -213,7 +216,7 @@
   const pageText = text(document.body).slice(0, 20000);
   const payload = {
     // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-    v: 5,
+    v: 7,
     filters,
     audience,
     pageUrl: location.href,

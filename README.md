@@ -58,7 +58,7 @@ There is no free, official TikTok API for trending videos. TikTok's Research API
 3. Each day, open a Creative Center list (Hashtags, Songs, Creators or Videos), set the region to **Malaysia**, and press *View more* until the whole list shows. With a TikTok One account, its *Insight Spotlight → User insight* page (Malaysia) also works: one click imports its topic list and the trending videos beside it.
 4. Click the bookmark. A tab opens showing what was imported, and the dashboard updates live. Repeat for each list.
 
-Click an imported video's picture to play it in the dashboard. The pop-up also links to the creator's TikTok page and to the video on TikTok.
+Click an imported video's picture to play it in the dashboard. The pop-up also links to the creator's TikTok page and to the video on TikTok. Beside the player it lists the caption, hashtags, sound and creator, each with a copy button (click one hashtag to copy just that one; **Copy everything** copies all of it). TikTok One doesn't give a video's sound, so for imported videos it's left out. The bookmark sends whole captions (up to 2,200 characters) from version 6, and from version 7 the link to each video's file (TikTok One's `videoLink`). The pop-up plays that file in its own player, through `/api/media`, so it works even where TikTok's embed player refuses to play. The link is signed and stops working after about a day; then the pop-up falls back to TikTok's embed player and says so.
 
 How it works:
 

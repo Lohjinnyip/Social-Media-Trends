@@ -155,10 +155,12 @@ function openVideo(v) {
   const e = embedOf(v);
   const dlg = $('#vidDialog');
   const who = v.author?.name || v.author?.handle || '';
-  $('#vidFrame').className = e.tall ? 'tall' : 'wide';
-  $('#vidFrame').src = e.src;
+  $('#vidFrame').className = !e || e.tall ? 'tall' : 'wide';
+  playIn(v.platform === 'tiktok' && v.videoUrl ? media(v.videoUrl) : '', e, v.platform === 'tiktok' && v.fromCreativeCenter);
   $('#vidTitle').textContent = who ? `${who}${v.author?.handle && v.author.handle !== who ? ` · @${v.author.handle}` : ''}` : PLATFORM_NAMES[v.platform];
-  $('#vidCaption').textContent = v.caption || '';
+  const st = v.stats || {};
+  $('#vidStats').textContent = [st.views && `▶ ${fmt(st.views)} views`, st.likes && `♥ ${fmt(st.likes)}`, st.comments && `💬 ${fmt(st.comments)}`, st.shares && `↗ ${fmt(st.shares)}`].filter(Boolean).join(' · ');
+  showVideoDetails(v);
   $('#vidOpen').href = v.url;
   $('#vidOpen').textContent = `Open on ${PLATFORM_NAMES[v.platform]} ↗`;
   const cu = creatorUrl(v);
@@ -166,16 +168,109 @@ function openVideo(v) {
   if (cu) $('#vidCreator').href = cu;
   dlg.showModal();
 }
+// Imported TikTok One videos come with a link to the video file, played here directly (through /api/media).
+// TikTok's own embed player is the fallback: it refuses some browsers, and the file link expires after about a day.
+function playIn(direct, e, imported) {
+  const vid = $('#vidVideo');
+  const frame = $('#vidFrame');
+  const note = (text) => { $('#vidNote').textContent = text; $('#vidNote').hidden = !text; };
+  const embed = () => {
+    vid.hidden = true;
+    vid.removeAttribute('src');
+    frame.hidden = !e;
+    frame.src = e ? e.src : 'about:blank';
+  };
+  vid.onerror = null;
+  note('');
+  if (!direct) {
+    if (imported) note("This video came from an older pull without the video file, so this is TikTok's own player, which refuses some videos. Pull the list again with the new bookmark to play it here.");
+    return embed();
+  }
+  frame.hidden = true;
+  frame.src = 'about:blank';
+  vid.hidden = false;
+  vid.onerror = () => {
+    vid.onerror = null;
+    note(e ? "The saved video link has expired, so this is TikTok's own player. Pull the list again to play it here." : 'The saved video link has expired. Use "Open on TikTok".');
+    embed();
+  };
+  vid.src = direct;
+  vid.play().catch(() => {});
+}
+
+// The side panel of the video pop-up: caption, hashtags, sound and creator, each with a copy button.
+let vidCopy = {};
+function showVideoDetails(v) {
+  const caption = v.caption && v.caption !== 'Top video on TikTok Creative Center' ? v.caption : '';
+  // Hashtags as written in the caption (keeps their capitals), else the saved list.
+  const seen = new Set();
+  const tags = [...(caption.match(/#[\p{L}\p{N}_]+/gu) || []).map((h) => h.slice(1)), ...(v.hashtags || [])]
+    .filter((t) => !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()));
+  const s = v.sound?.title ? v.sound : null;
+  const sound = s ? [s.title, s.author].filter(Boolean).join(' - ') : '';
+  // A handle gets an "@"; a YouTube channel name (with spaces) doesn't.
+  const handle = v.author?.handle && !/\s/.test(v.author.handle) ? v.author.handle : '';
+  const creator = handle ? `@${handle}` : v.author?.name || v.author?.handle || '';
+  const creatorName = handle && v.author.name && v.author.name !== handle ? ` · ${v.author.name}` : '';
+  vidCopy = {
+    caption,
+    tags: tags.map((t) => '#' + t).join(' '),
+    sound,
+    creator,
+    all: [caption && `Caption: ${caption}`, tags.length && `Hashtags: ${tags.map((t) => '#' + t).join(' ')}`, sound && `Sound: ${sound}`, creator && `Creator: ${creator}`, v.url && `Link: ${v.url}`].filter(Boolean).join('\n\n'),
+  };
+  $('#vsCaption').textContent = caption || 'No caption.';
+  $('#vsTagCount').textContent = tags.length ? `· ${tags.length}` : '';
+  $('#vsTags').innerHTML = tags.length
+    ? tags.map((t) => `<button type="button" class="htag" data-copy-text="#${esc(t)}" title="Copy #${esc(t)}">#${esc(t)}</button>`).join('')
+    : '<span class="muted">No hashtags in the caption.</span>';
+  $('#vsSound').innerHTML = s
+    ? `<p class="vs-text">♪ <b>${esc(s.title)}</b>${s.author ? ` · ${esc(s.author)}` : ''}${s.original ? ' <span class="tag orig">Original / SFX</span>' : ''}</p>${safeLink(s.url) ? `<a class="vs-link" href="${esc(s.url)}" target="_blank" rel="noopener">Open sound on ${PLATFORM_NAMES[v.platform]} ↗</a>` : ''}`
+    : `<p class="muted vs-text">${v.platform === 'tiktok'
+      ? "TikTok One doesn't share the sound. To copy it, open the video on TikTok and tap the sound name."
+      : 'No sound information for this video.'}</p>`;
+  $('#vsCreator').textContent = creator ? creator + creatorName : 'Unknown';
+  document.querySelectorAll('#vidDialog [data-copy]').forEach((b) => (b.hidden = !vidCopy[b.dataset.copy]));
+}
+const safeLink = (u) => /^https:\/\//i.test(u || '');
+async function copyText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Older browsers, or clipboard blocked: copy through a hidden text box.
+    const t = Object.assign(document.createElement('textarea'), { value: text });
+    btn.closest('dialog, body').append(t);
+    t.select();
+    document.execCommand('copy');
+    t.remove();
+  }
+  const was = btn.innerHTML;
+  btn.classList.add('copied');
+  btn.textContent = '✓ Copied';
+  setTimeout(() => { btn.innerHTML = was; btn.classList.remove('copied'); }, 1200);
+}
+$('#vidDialog').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-copy], [data-copy-text]');
+  if (!b || b.classList.contains('copied')) return;
+  copyText(b.dataset.copyText || vidCopy[b.dataset.copy] || '', b);
+});
 $('#vidClose').addEventListener('click', () => $('#vidDialog').close());
 // Stop the video when the pop-up closes (button, Esc or clicking outside it).
-$('#vidDialog').addEventListener('close', () => { $('#vidFrame').src = 'about:blank'; });
+$('#vidDialog').addEventListener('close', () => {
+  $('#vidFrame').src = 'about:blank';
+  const vid = $('#vidVideo');
+  vid.onerror = null;
+  vid.pause();
+  vid.removeAttribute('src');
+  vid.load();
+});
 $('#vidDialog').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[data-play]');
   // Ctrl/Shift/middle-click still opens the platform in a new tab.
   if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
   const v = PLATFORMS.flatMap((p) => state.videos?.[p] || []).find((x) => x.id === a.dataset.play);
-  if (!v || !embedOf(v)) return;
+  if (!v || !(embedOf(v) || (v.platform === 'tiktok' && v.videoUrl))) return;
   e.preventDefault();
   openVideo(v);
 });
@@ -187,7 +282,7 @@ function videoCard(v, i) {
     : '';
   const thumb = media(v.thumbnail);
   return `<article class="vcard">
-    <a class="thumb" href="${esc(v.url)}" target="_blank" rel="noopener"${embedOf(v) ? ` data-play="${esc(v.id)}" title="Play here (Ctrl+click opens ${PLATFORM_NAMES[v.platform]})"` : ''}>
+    <a class="thumb" href="${esc(v.url)}" target="_blank" rel="noopener"${embedOf(v) || (v.platform === 'tiktok' && v.videoUrl) ? ` data-play="${esc(v.id)}" title="Play here (Ctrl+click opens ${PLATFORM_NAMES[v.platform]})"` : ''}>
       ${thumb ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(thumb)}" data-fb="${esc(media(v.thumbnailFallback))}" alt="" onerror="if (this.dataset.fb) { this.src = this.dataset.fb; this.dataset.fb = ''; } else this.remove()">` : ''}
       <span class="noimg">▶</span>
       <span class="rank">#${i + 1}</span>

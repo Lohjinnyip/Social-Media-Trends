@@ -162,13 +162,39 @@
 
   <dialog id="vidDialog" class="vid" aria-labelledby="vidTitle">
     <div class="vid-head">
-      <div class="vid-meta"><h2 id="vidTitle"></h2><p id="vidCaption" class="muted"></p></div>
+      <div class="vid-meta"><h2 id="vidTitle"></h2><p id="vidStats" class="muted"></p></div>
       <button type="button" class="btn" id="vidClose" aria-label="Close">✕</button>
     </div>
-    <iframe id="vidFrame" title="Video player" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe>
-    <div class="vid-actions">
-      <a class="btn" id="vidCreator" target="_blank" rel="noopener">Creator's page ↗</a>
-      <a class="btn primary" id="vidOpen" target="_blank" rel="noopener">Open ↗</a>
+    <div class="vid-body">
+      <div class="vid-player">
+        <video id="vidVideo" controls playsinline hidden></video>
+        <p class="vid-note muted" id="vidNote" hidden></p>
+        <iframe id="vidFrame" title="Video player" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+        <div class="vid-actions">
+          <a class="btn" id="vidCreator" target="_blank" rel="noopener">Creator's page ↗</a>
+          <a class="btn primary" id="vidOpen" target="_blank" rel="noopener">Open ↗</a>
+        </div>
+      </div>
+      <!-- Details to copy: caption, hashtags, sound. -->
+      <aside class="vid-side">
+        <section>
+          <div class="vs-head"><h3>Caption</h3><button type="button" class="btn sm" data-copy="caption">📋 Copy</button></div>
+          <p class="vs-text" id="vsCaption"></p>
+        </section>
+        <section>
+          <div class="vs-head"><h3>Hashtags <small id="vsTagCount"></small></h3><button type="button" class="btn sm" data-copy="tags">📋 Copy all</button></div>
+          <div class="tags" id="vsTags"></div>
+        </section>
+        <section>
+          <div class="vs-head"><h3>Sound</h3><button type="button" class="btn sm" data-copy="sound">📋 Copy</button></div>
+          <div id="vsSound"></div>
+        </section>
+        <section>
+          <div class="vs-head"><h3>Creator</h3><button type="button" class="btn sm" data-copy="creator">📋 Copy</button></div>
+          <p class="vs-text" id="vsCreator"></p>
+        </section>
+        <button type="button" class="btn" data-copy="all">📋 Copy everything</button>
+      </aside>
     </div>
   </dialog>
 

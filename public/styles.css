@@ -249,8 +249,8 @@ kbd { font: 12px ui-monospace, monospace; padding: 1px 5px; border: 1px solid va
 button.htag { cursor: pointer; color: inherit; font: inherit; font-size: 12.5px; }
 
 /* Video player pop-up */
-dialog.vid { margin: auto; width: min(420px, 94vw); padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--text); }
-dialog.vid:has(iframe.wide) { width: min(860px, 94vw); }
+dialog.vid { margin: auto; width: min(800px, 96vw); padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--text); }
+dialog.vid:has(iframe.wide) { width: min(1180px, 96vw); }
 dialog.vid::backdrop { background: rgba(0, 0, 0, .7); }
 .vid-head { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; margin-bottom: 10px; }
 .vid-meta { min-width: 0; }
@@ -276,3 +276,21 @@ dialog.vid .vid-actions a.btn { text-decoration: none; }
 .htag.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .tag-head { font-size: 12.5px; font-weight: 600; margin: 10px 0 6px; }
 .tag-head:first-child { margin-top: 0; }
+
+/* Video pop-up: the player, and beside it the details to copy */
+.vid-body { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: 16px; align-items: start; }
+dialog.vid:has(iframe.wide) .vid-body { grid-template-columns: minmax(0, 1fr) 320px; }
+.vid-side { display: flex; flex-direction: column; gap: 14px; max-height: min(78vh, 760px); overflow: auto; padding-right: 4px; }
+.vid-side section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.vs-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.vs-head h3 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.vs-head h3 small { text-transform: none; letter-spacing: 0; }
+.vs-text { margin: 0; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.vs-link { display: inline-block; margin-top: 6px; font-size: 12.5px; color: var(--accent); }
+.btn.sm { padding: 3px 9px; font-size: 12px; border-radius: 8px; }
+.btn.copied, .htag.copied { border-color: var(--ok); color: var(--ok); }
+.vid-side [hidden] { display: none; }
+@media (max-width: 760px) { .vid-body, dialog.vid:has(iframe.wide) .vid-body { grid-template-columns: 1fr; } .vid-side { max-height: none; } }
+dialog.vid video { display: block; width: 100%; aspect-ratio: 9 / 16; max-height: 72vh; border-radius: 10px; background: #000; }
+dialog.vid iframe[hidden], dialog.vid video[hidden], .vid-note[hidden] { display: none; }
+.vid-note { font-size: 12px; margin: 0 0 8px; }
