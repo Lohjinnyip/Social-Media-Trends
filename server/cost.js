@@ -1,4 +1,4 @@
-import { config } from './config.js';
+import { config, apifyFor } from './config.js';
 
 // Apify per-event prices in USD (Free plan / Starter plan = "Bronze" store tier),
 // read from each actor's pricing on 2026-11-22. Check apify.com if they change.
@@ -26,14 +26,15 @@ export function estimateCost(plan = 'free') {
   const ttAddons = 1 /* scrape as if in Malaysia */
     + (tiktok.dateFilter !== 'ALL_TIME' ? 1 : 0)
     + (tiktok.sort !== 'MOST_RELEVANT' ? 1 : 0);
+  const apifyJobs = !!config.apifyToken;
   const perRun = {
-    tiktok: ttResults * (p.ttResult + ttAddons * p.ttAddon) + p.start,
-    instagram: instagram.hashtags.length * instagram.resultsLimit * p.igResult,
-    facebook: facebook.pages.length * facebook.resultsPerPage * p.fbPost + p.start,
-    tiktokTrends: tiktok.trendsEnabled ? 30 * p.trendsCC + p.trendsStart + 15 * p.trendsExplore : 0,
-    jobs_jobstreet: jobs.sources.includes('jobstreet') ? jobs.queries.length * (jobs.resultsPerQuery * p.jsJob + p.jsStart) : 0,
-    jobs_linkedin: jobs.sources.includes('linkedin') ? jobs.queries.length * jobs.resultsPerQuery * p.liJob : 0,
-    jobs_indeed: jobs.sources.includes('indeed') ? jobs.queries.length * jobs.resultsPerQuery * p.inJob : 0,
+    tiktok: apifyFor('tiktok') ? ttResults * (p.ttResult + ttAddons * p.ttAddon) + p.start : 0,
+    instagram: apifyFor('instagram') ? instagram.hashtags.length * instagram.resultsLimit * p.igResult : 0,
+    facebook: apifyFor('facebook') ? facebook.pages.length * facebook.resultsPerPage * p.fbPost + p.start : 0,
+    tiktokTrends: apifyFor('tiktok') && tiktok.trendsEnabled ? 30 * p.trendsCC + p.trendsStart + 15 * p.trendsExplore : 0,
+    jobs_jobstreet: apifyJobs && jobs.sources.includes('jobstreet') ? jobs.queries.length * (jobs.resultsPerQuery * p.jsJob + p.jsStart) : 0,
+    jobs_linkedin: apifyJobs && jobs.sources.includes('linkedin') ? jobs.queries.length * jobs.resultsPerQuery * p.liJob : 0,
+    jobs_indeed: apifyJobs && jobs.sources.includes('indeed') ? jobs.queries.length * jobs.resultsPerQuery * p.inJob : 0,
   };
   const runsPerDay = {
     tiktok: 1440 / (refresh.socialMs / 60_000),

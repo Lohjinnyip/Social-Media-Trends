@@ -1,14 +1,14 @@
-import { config } from '../config.js';
+import { config, apifyFor } from '../config.js';
 import { runActor } from './apify.js';
 import { pick, toNum, toIso, scoreVideo, dedupe, hashtagsFrom } from './util.js';
 
 const ACTOR = 'apify/instagram-hashtag-scraper';
 const GRAPH = 'https://graph.facebook.com/v21.0';
 
-const useGraph = () => !config.apifyToken && config.instagram.graphToken && config.instagram.graphUserId;
+const useGraph = () => !apifyFor('instagram') && config.instagram.graphToken && config.instagram.graphUserId;
 
 export const instagramStatus = () => {
-  if (config.apifyToken) return { connected: true, via: 'Apify · instagram-hashtag-scraper (Reels)' };
+  if (apifyFor('instagram')) return { connected: true, via: 'Apify · instagram-hashtag-scraper (Reels)' };
   if (useGraph()) return { connected: true, via: 'Meta Graph API · hashtag top media (no music data)' };
   return {
     connected: false,
@@ -87,7 +87,7 @@ async function fetchViaGraph() {
 
 export async function fetchInstagramVideos() {
   let videos;
-  if (config.apifyToken) {
+  if (apifyFor('instagram')) {
     const items = await runActor(ACTOR, {
       hashtags: config.instagram.hashtags,
       resultsType: 'reels',

@@ -14,9 +14,15 @@ import { fetchYouTube, youtubeStatus } from './providers/youtube.js';
 import { fetchSearchTrends } from './providers/searchTrends.js';
 import { JOB_SOURCES, JOB_FETCHERS, jobSourceStatus, mergeJobs } from './providers/jobs.js';
 import { costSummary } from './cost.js';
+import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLikeVideos, IMPORT_TYPES, BOOKMARK_VERSION } from './providers/tiktokImport.js';
+import { scoreVideo } from './providers/util.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const CACHE_FILE = process.env.CACHE_FILE || path.join(ROOT, 'data', 'cache.json');
+const IMPORT_FILE = process.env.TIKTOK_IMPORT_FILE || path.join(ROOT, 'data', 'tiktok-import.json');
+// Lists you send from TikTok Creative Center with the "Send to Social Pulse" bookmark.
+const imports = createImportStore(IMPORT_FILE);
+const imported = (type) => imports.get()[type]?.items || [];
 
 // ── Sources ──────────────────────────────────────────────────────────
 const SOURCES = {
@@ -118,7 +124,7 @@ function aggregateSounds() {
   const map = new Map();
   const byId = new Map(); // "platform:id" → key, so trend rows find their video-derived entry
 
-  for (const v of [...videosOf('tiktok'), ...videosOf('instagram')]) {
+  for (const v of [...videosOf('tiktok'), ...importedVideos(), ...videosOf('instagram')]) {
     const s = v.sound;
     if (!s?.title) continue;
     const key = keyFor(s, v.platform);
@@ -137,6 +143,15 @@ function aggregateSounds() {
     const e = map.get(key) || { ...t, key, platforms: ['tiktok'], videos: 0, totalViews: 0, examples: [] };
     e.trendRank = t.rank;
     e.audioUrl ||= t.audioUrl;
+    e.cover ||= t.cover;
+    e.url ||= t.url;
+    map.set(key, e);
+  }
+  for (const t of imported('songs')) {
+    const key = (t.id && byId.get(`tiktok:${t.id}`)) || keyFor(t, 'tiktok');
+    const e = map.get(key) || { ...t, key, platforms: ['tiktok'], videos: 0, totalViews: 0, examples: [] };
+    e.trendRank ??= t.rank;
+    e.creativeCenter = true;
     e.cover ||= t.cover;
     e.url ||= t.url;
     map.set(key, e);
@@ -165,6 +180,11 @@ function aggregateHashtags() {
   return [...map.values()].sort((a, b) => b.videos - a.videos || b.views - a.views).slice(0, 40);
 }
 
+function importedVideos() {
+  const have = new Set(videosOf('tiktok').map((v) => v.id));
+  return imported('videos').filter((v) => !have.has(v.id)).map((v) => scoreVideo({ ...v, stats: { ...v.stats } }));
+}
+
 function snapshot() {
   return {
     serverTime: new Date().toISOString(),
@@ -184,11 +204,19 @@ function snapshot() {
       ]),
     ),
     news: data.news.payload?.items || [],
-    videos: { tiktok: videosOf('tiktok'), instagram: videosOf('instagram'), facebook: videosOf('facebook'), youtube: videosOf('youtube') },
+    videos: { tiktok: [...videosOf('tiktok'), ...importedVideos()], instagram: videosOf('instagram'), facebook: videosOf('facebook'), youtube: videosOf('youtube') },
     searchTrends: data.searchTrends.payload || [],
     jobs: mergeJobs(Object.keys(JOB_SOURCES).map((n) => (Array.isArray(data[`jobs_${n}`].payload) ? data[`jobs_${n}`].payload : []))),
     jobQueries: config.jobs.queries,
-    trends: { hashtags: data.tiktokTrends.payload?.hashtags || [] },
+    trends: {
+      hashtags: data.tiktokTrends.payload?.hashtags?.length ? data.tiktokTrends.payload.hashtags : imported('hashtags'),
+      creators: imported('creators'),
+      // When each Creative Center list was last imported, and for which region/period.
+      imports: Object.fromEntries(IMPORT_TYPES.filter((t) => imports.get()[t]).map((t) => {
+        const { importedAt, region, period, items } = imports.get()[t];
+        return [t, { importedAt, region, period, count: items.length }];
+      })),
+    },
     sounds: aggregateSounds(),
     hashtags: aggregateHashtags(),
   };
@@ -266,6 +294,53 @@ app.post('/api/refresh/:source', express.json({ limit: '1kb' }), requireRefreshP
   res.json({ started, skipped });
 });
 
+// The bookmark opens /import.html with the list it read; that page posts it here.
+// Same password rule as manual refresh: open on your own computer, protected when hosted.
+app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPassword, async (req, res) => {
+  const payload = sanitizePayload(req.body?.payload);
+  if (!payload.cards.length) return res.status(400).json({ error: 'The import had no list items in it.' });
+  const wrongPage = nonTrendPage(payload.pageUrl);
+  if (wrongPage) {
+    return res.status(400).json({ blocked: true, error: `That page is ${wrongPage}, not a trend list, so nothing was imported. Open Creative Center's trending Hashtags, Songs, Creators or Videos list and click the bookmark there.` });
+  }
+  const detected = detectType(payload);
+  const type = IMPORT_TYPES.includes(req.body?.type) ? req.body.type : detected;
+  if (!type) {
+    return res.status(422).json({ needsType: true, error: "Couldn't tell which list this is, so nothing was saved yet. Choose the list type above and press \"Save as this type\"." });
+  }
+  // A list of bare names and numbers (no pictures, links or players) can't be videos or songs.
+  if ((type === 'videos' || type === 'songs') && !payload.cards.some((c) => c.images.length || c.links.length || c.frames.length)) {
+    return res.status(422).json({ needsType: true, type: 'hashtags', error: `This list only has names and view counts, with no ${type === 'videos' ? 'video clips' : 'audio or covers'}, so it can't be saved as ${type}. It looks like a hashtag or topic list: save it as Hashtags.` });
+  }
+  try {
+    // Video cards found beside the main list (TikTok One shows them next to its keyword list).
+    const also = {};
+    if (type !== 'videos' && looksLikeVideos(payload.extraCards)) {
+      const { items: vids } = await imports.save({ ...payload, cards: payload.extraCards, extraCards: [] }, 'videos');
+      if (vids.length) {
+        also.videos = vids.length;
+        console.log(`[tiktok import] ${vids.length} videos beside the list (${payload.region || 'region unknown'})`);
+      }
+    }
+    const { items } = await imports.save(payload, type);
+    if (!items.length) return res.status(422).json({ error: `Could not read any ${type} from that page.`, type, detected });
+    console.log(`[tiktok import] ${items.length} ${type} (${payload.region || 'region unknown'})`);
+    broadcast();
+    res.json({ type, detected, count: items.length, region: payload.region, period: payload.period, also, oldBookmark: payload.v < BOOKMARK_VERSION, preview: items.slice(0, 12) });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Remove one imported list (hashtags, songs, creators or videos).
+app.delete('/api/import/tiktok/:type', requireRefreshPassword, async (req, res) => {
+  if (!IMPORT_TYPES.includes(req.params.type)) return res.status(400).json({ error: 'Unknown list type.' });
+  await imports.clear(req.params.type);
+  console.log(`[tiktok import] removed ${req.params.type}`);
+  broadcast();
+  res.json({ removed: req.params.type });
+});
+
 // Thumbnails/audio from these CDNs refuse hotlinking, so we relay them.
 // Restricted to known media hosts so this can't be used as an open proxy.
 const MEDIA_HOSTS = ['tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokcdn-eu.com', 'ibyteimg.com', 'muscdn.com', 'tiktokv.com', 'byteoversea.com', 'cdninstagram.com', 'fbcdn.net'];
@@ -301,6 +376,7 @@ app.get('/api/media', async (req, res) => {
 });
 
 await loadCache();
+await imports.load();
 schedule();
 app.listen(config.port, () => {
   console.log(`\nMalaysia Social Pulse → http://localhost:${config.port}`);

@@ -45,7 +45,7 @@ function normalize(it, rank) {
     platform: 'youtube',
     url: isShort ? `https://www.youtube.com/shorts/${it.id}` : `https://www.youtube.com/watch?v=${it.id}`,
     caption: sn.title || '',
-    author: { handle: sn.channelTitle, name: sn.channelTitle },
+    author: { handle: sn.channelTitle, name: sn.channelTitle, url: sn.channelId ? `https://www.youtube.com/channel/${sn.channelId}` : null },
     // maxres has no letterbox bars but doesn't exist for every video; medium (16:9) is the fallback.
     thumbnail: (th.maxres || th.medium || th.high || th.default)?.url,
     thumbnailFallback: (th.medium || th.high || th.default)?.url,

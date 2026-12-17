@@ -6,6 +6,9 @@ const num = (v, fallback) => {
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? n : fallback;
 };
+// Minutes → ms. Node timers overflow above ~24.8 days (and would then fire every 1 ms,
+// re-running paid scrapes nonstop), so cap at 24 days.
+const minutes = (v, fallback) => Math.min(num(v, fallback), 24 * 1440) * 60_000;
 const bool = (v, fallback) => (v == null || v === '' ? fallback : /^(1|true|yes|on)$/i.test(v));
 
 export const config = {
@@ -16,18 +19,20 @@ export const config = {
   hosted: !!env.RENDER || env.NODE_ENV === 'production',
 
   refresh: {
-    newsMs: num(env.NEWS_REFRESH_MINUTES, 3) * 60_000,
-    socialMs: num(env.SOCIAL_REFRESH_MINUTES, 720) * 60_000,
-    trendsMs: num(env.TRENDS_REFRESH_MINUTES, 1440) * 60_000,
-    youtubeMs: num(env.YOUTUBE_REFRESH_MINUTES, 30) * 60_000,
-    searchTrendsMs: num(env.SEARCH_TRENDS_REFRESH_MINUTES, 10) * 60_000,
-    jobsMs: num(env.JOBS_REFRESH_MINUTES, 1440) * 60_000,
-    jobsFreeMs: num(env.JOBS_FREE_REFRESH_MINUTES, 360) * 60_000,
+    newsMs: minutes(env.NEWS_REFRESH_MINUTES, 3),
+    socialMs: minutes(env.SOCIAL_REFRESH_MINUTES, 720),
+    trendsMs: minutes(env.TRENDS_REFRESH_MINUTES, 1440),
+    youtubeMs: minutes(env.YOUTUBE_REFRESH_MINUTES, 30),
+    searchTrendsMs: minutes(env.SEARCH_TRENDS_REFRESH_MINUTES, 10),
+    jobsMs: minutes(env.JOBS_REFRESH_MINUTES, 1440),
+    jobsFreeMs: minutes(env.JOBS_FREE_REFRESH_MINUTES, 360),
     // Manual "refresh now" for paid sources is throttled to this.
     manualSocialMinMs: 2 * 60_000,
   },
 
   apifyToken: env.APIFY_TOKEN?.trim() || '',
+  // Which social platforms the Apify token is used for (jobs use JOB_SOURCES).
+  apifySources: list(env.APIFY_SOURCES, 'tiktok,instagram,facebook').map((s) => s.toLowerCase()),
 
   tiktok: {
     searchQueries: list(env.TIKTOK_SEARCH_QUERIES, 'viral malaysia,trending malaysia,malaysia'),
@@ -71,3 +76,6 @@ export const config = {
 
   newsApiKey: env.NEWSAPI_KEY?.trim() || '',
 };
+
+/** True when the Apify token is set and APIFY_SOURCES includes this platform. */
+export const apifyFor = (name) => !!config.apifyToken && config.apifySources.includes(name);

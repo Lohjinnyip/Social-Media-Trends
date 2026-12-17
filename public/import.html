@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Import from TikTok Creative Center · Malaysia Social Pulse</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    main { max-width: 760px; margin: 32px auto; padding: 0 20px; display: flex; flex-direction: column; gap: 16px; }
+    .result h2 { margin-bottom: 4px; }
+    .result p { color: var(--muted); margin: 4px 0 12px; }
+    .ok-title { color: var(--ok); }
+    .err-title { color: var(--err); }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .preview { list-style: none; margin: 12px 0 0; padding: 0; }
+    .preview li { display: grid; grid-template-columns: 28px 36px 1fr auto; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+    .preview li:first-child { border-top: 0; }
+    .preview .n { color: var(--muted); text-align: right; font-size: 12px; }
+    .preview img, .preview .ph { width: 36px; height: 36px; border-radius: 8px; object-fit: cover; background: var(--panel-2); }
+    .preview .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .preview .s { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .preview .m { color: var(--muted); font-size: 12px; white-space: nowrap; }
+    textarea { width: 100%; min-height: 120px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px; font: 12px/1.4 ui-monospace, monospace; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="panel result" id="result">
+      <h2>Import from TikTok Creative Center</h2>
+      <p id="msg">Waiting for a list…</p>
+      <div class="row" id="actions" hidden>
+        <label for="type">This list is</label>
+        <select id="type">
+          <option value="" disabled>Choose…</option>
+          <option value="hashtags">Hashtags</option>
+          <option value="songs">Songs / music</option>
+          <option value="creators">Creators</option>
+          <option value="videos">Videos</option>
+        </select>
+        <button class="btn" id="resave" hidden>Save as this type</button>
+        <a class="btn" href="/">Open dashboard →</a>
+      </div>
+      <ul class="preview" id="preview"></ul>
+    </div>
+
+    <div class="panel" id="pasteBox" hidden>
+      <h2>Paste a copied list</h2>
+      <p class="muted">If your browser blocked the pop-up, the bookmark copied the list instead. Paste it here.</p>
+      <textarea id="paste" placeholder="Paste here (Ctrl+V)"></textarea>
+      <div class="row" style="margin-top:10px"><button class="btn" id="pasteGo">Import</button></div>
+    </div>
+  </main>
+  <script src="import.js" type="module"></script>
+</body>
+</html>

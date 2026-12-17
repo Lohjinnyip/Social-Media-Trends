@@ -48,6 +48,8 @@ const saveUi = () => { try { localStorage.setItem('pulse-ui', JSON.stringify(ui)
 // ── Rendering ────────────────────────────────────────────────────────
 const LABEL = { news: 'News', tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook', youtube: 'YouTube', tiktokTrends: 'TikTok trends', searchTrends: 'Google Trends' };
 const PLATFORMS = ['tiktok', 'instagram', 'facebook', 'youtube'];
+const CC = 'https://ads.tiktok.com/business/creativecenter/inspiration/popular';
+const CC_PAGES = { hashtags: `${CC}/hashtag/pc/en`, songs: `${CC}/music/pc/en`, creators: `${CC}/creator/pc/en`, videos: `${CC}/pc/en` };
 const JOB_SITES = { jobstreet: 'JobStreet', linkedin: 'LinkedIn', indeed: 'Indeed', google: 'Google Jobs', careerjet: 'Careerjet' };
 for (const [k, v] of Object.entries(JOB_SITES)) LABEL[`jobs_${k}`] = v;
 
@@ -66,8 +68,19 @@ function statusChip(k) {
   return `<div class="src ${cls}" title="${esc(title)}"><span class="dot"></span><b>${LABEL[k]}</b><span class="meta">${meta}</span>${s.error ? '<span title="' + esc(s.error) + '">⚠️</span>' : ''}<button data-refresh="${k}" title="Refresh ${LABEL[k]} now">↻</button></div>`;
 }
 
+function importChip() {
+  const latest = Object.values(state.trends?.imports || {}).map((x) => x.importedAt).sort().pop();
+  return `<div class="src ${latest ? 'ok' : 'off'}" title="Lists you send from TikTok Creative Center with the bookmark"><span class="dot"></span><b>TikTok import</b><span class="meta">${latest ? 'imported ' + ago(latest) : 'not yet'}</span><button data-ttimport title="How to import from TikTok Creative Center">📥</button></div>`;
+}
+
+function importLabel(type) {
+  const m = state.trends?.imports?.[type];
+  if (!m) return '';
+  return [m.region || 'region not shown', m.period && `${m.period} days`, `imported ${ago(m.importedAt)}`].filter(Boolean).join(' · ');
+}
+
 function renderStatus() {
-  $('#status').innerHTML = ['tiktok', 'instagram', 'facebook', 'youtube', 'tiktokTrends', 'searchTrends', 'news'].map(statusChip).join('');
+  $('#status').innerHTML = ['tiktok', 'instagram', 'facebook', 'youtube', 'tiktokTrends'].map(statusChip).join('') + importChip() + ['searchTrends', 'news'].map(statusChip).join('');
   $('#jobStatus').innerHTML = Object.keys(JOB_SITES).map((k) => statusChip(`jobs_${k}`)).join('');
 }
 
@@ -97,6 +110,51 @@ function setupCard() {
   </div>`;
 }
 
+// ── Playing videos inside the dashboard ──────────────────────────────
+// TikTok's and YouTube's official embed players, opened in a pop-up when a card is clicked.
+function embedOf(v) {
+  const tt = v.platform === 'tiktok' && String(v.id).match(/^tt_(\d{8,})$/);
+  if (tt) return { src: `https://www.tiktok.com/player/v1/${tt[1]}?autoplay=1&music_info=1&description=1&rel=0`, tall: true };
+  const yt = v.platform === 'youtube' && String(v.id).match(/^yt_([\w-]{6,})$/);
+  if (yt) return { src: `https://www.youtube-nocookie.com/embed/${yt[1]}?autoplay=1&rel=0`, tall: !!v.isShort };
+  return null;
+}
+function creatorUrl(v) {
+  if (v.author?.url) return v.author.url;
+  if (v.platform === 'tiktok' && v.author?.handle) return `https://www.tiktok.com/@${encodeURIComponent(v.author.handle)}`;
+  return null;
+}
+const PLATFORM_NAMES = { tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram', facebook: 'Facebook' };
+
+function openVideo(v) {
+  const e = embedOf(v);
+  const dlg = $('#vidDialog');
+  const who = v.author?.name || v.author?.handle || '';
+  $('#vidFrame').className = e.tall ? 'tall' : 'wide';
+  $('#vidFrame').src = e.src;
+  $('#vidTitle').textContent = who ? `${who}${v.author?.handle && v.author.handle !== who ? ` · @${v.author.handle}` : ''}` : PLATFORM_NAMES[v.platform];
+  $('#vidCaption').textContent = v.caption || '';
+  $('#vidOpen').href = v.url;
+  $('#vidOpen').textContent = `Open on ${PLATFORM_NAMES[v.platform]} ↗`;
+  const cu = creatorUrl(v);
+  $('#vidCreator').hidden = !cu;
+  if (cu) $('#vidCreator').href = cu;
+  dlg.showModal();
+}
+$('#vidClose').addEventListener('click', () => $('#vidDialog').close());
+// Stop the video when the pop-up closes (button, Esc or clicking outside it).
+$('#vidDialog').addEventListener('close', () => { $('#vidFrame').src = 'about:blank'; });
+$('#vidDialog').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-play]');
+  // Ctrl/Shift/middle-click still opens the platform in a new tab.
+  if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+  const v = PLATFORMS.flatMap((p) => state.videos?.[p] || []).find((x) => x.id === a.dataset.play);
+  if (!v || !embedOf(v)) return;
+  e.preventDefault();
+  openVideo(v);
+});
+
 function videoCard(v, i) {
   const s = v.sound;
   const soundHtml = s
@@ -104,7 +162,7 @@ function videoCard(v, i) {
     : '';
   const thumb = media(v.thumbnail);
   return `<article class="vcard">
-    <a class="thumb" href="${esc(v.url)}" target="_blank" rel="noopener">
+    <a class="thumb" href="${esc(v.url)}" target="_blank" rel="noopener"${embedOf(v) ? ` data-play="${esc(v.id)}" title="Play here (Ctrl+click opens ${PLATFORM_NAMES[v.platform]})"` : ''}>
       ${thumb ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(thumb)}" data-fb="${esc(media(v.thumbnailFallback))}" alt="" onerror="if (this.dataset.fb) { this.src = this.dataset.fb; this.dataset.fb = ''; } else this.remove()">` : ''}
       <span class="noimg">▶</span>
       <span class="rank">#${i + 1}</span>
@@ -117,7 +175,7 @@ function videoCard(v, i) {
       </div>
     </a>
     <div class="vbody">
-      <div class="author">${esc(v.author?.name || v.author?.handle || 'Unknown')}${v.author?.handle && v.author.handle !== v.author.name ? ` <span class="muted">@${esc(v.author.handle)}</span>` : ''}</div>
+      <div class="author">${creatorUrl(v) ? `<a href="${esc(creatorUrl(v))}" target="_blank" rel="noopener" title="Creator's page">${esc(v.author?.name || v.author?.handle)}</a>` : esc(v.author?.name || v.author?.handle || 'Unknown')}${v.author?.handle && v.author.handle !== v.author.name ? ` <span class="muted">@${esc(v.author.handle)}</span>` : ''}</div>
       <div class="caption" title="${esc(v.caption)}">${esc(v.caption) || '<i>No caption</i>'}</div>
       ${soundHtml}
       <div class="vfoot"><span>${ago(v.postedAt)}</span>${v.velocity ? `<span class="velocity">🔥 ${fmt(v.velocity)}/hr</span>` : ''}</div>
@@ -129,7 +187,8 @@ function renderVideos() {
   const anyConnected = PLATFORMS.some((k) => state.providers[k]?.connected);
   const list = allVideos();
   $('#videoCount').textContent = list.length ? `· ${list.length}` : '';
-  if (!anyConnected) return ($('#videos').innerHTML = setupCard());
+  // Imported TikTok videos show even when no video source is connected.
+  if (!anyConnected && !list.length) return ($('#videos').innerHTML = setupCard());
   if (!list.length) {
     const platforms = ui.platform === 'all' ? PLATFORMS : [ui.platform];
     const running = platforms.some((k) => state.sources[k].running);
@@ -157,13 +216,13 @@ function renderSounds() {
       <div style="min-width:0">
         <a class="stitle" href="${esc(link)}" target="_blank" rel="noopener" title="${esc(s.title)}">${esc(s.title)}</a>
         <div class="smeta">
-          ${s.trendRank ? `<span class="tag hot">MY #${s.trendRank}</span>` : ''}
+          ${s.trendRank ? `<span class="tag hot">${s.creativeCenter ? 'TT' : 'MY'} #${s.trendRank}</span>` : ''}
           ${s.ytRank ? `<span class="tag hot">YT MY #${s.ytRank}</span>` : ''}
           ${s.original ? '<span class="tag orig">Original / SFX</span>' : ''}
           ${(s.platforms || []).map((p) => `<span class="tag ${{ instagram: 'ig', youtube: 'yt', tiktok: 'tt' }[p]}">${{ instagram: 'IG', youtube: 'YT', tiktok: 'TT' }[p]}</span>`).join('')}
           ${esc(s.author || '')}
         </div>
-        <div class="smeta">${s.videos ? `${s.videos} trending video${s.videos > 1 ? 's' : ''}${s.totalViews ? ' · ' + fmt(s.totalViews) + ' views' : ''}` : s.ytRank ? `Trending music video · ${fmt(s.totalViews)} views` : 'Trending on TikTok Explore'}</div>
+        <div class="smeta">${s.videos ? `${s.videos} trending video${s.videos > 1 ? 's' : ''}${s.totalViews ? ' · ' + fmt(s.totalViews) + ' views' : ''}` : s.ytRank ? `Trending music video · ${fmt(s.totalViews)} views` : s.creativeCenter ? `TikTok Creative Center${s.commercial ? ' · OK for business use' : ''}` : 'Trending on TikTok Explore'}</div>
       </div>
       ${audio ? `<button class="play ${playing === audio ? 'on' : ''}" data-audio="${esc(audio)}" aria-label="Preview">${playing === audio ? '❚❚' : '▶'}</button>` : '<span></span>'}
     </div>`;
@@ -172,19 +231,26 @@ function renderSounds() {
 
 function renderHashtags() {
   const official = state.trends.hashtags || [];
+  const creators = state.trends.creators || [];
   const derived = state.hashtags || [];
   let html = '';
   if (official.length) {
-    html += `<div class="subhead">TikTok Creative Center · Malaysia, 7 days</div><div class="tags">${official.slice(0, 20).map((h) =>
-      `<a class="htag official" target="_blank" rel="noopener" href="https://www.tiktok.com/tag/${encodeURIComponent(h.name)}">#${esc(h.name)}${h.posts ? `<small>${fmt(h.posts)} posts</small>` : ''}</a>`).join('')}</div>`;
+    const label = state.providers.tiktok.connected && state.sources.tiktokTrends?.updatedAt ? 'Malaysia, 7 days' : importLabel('hashtags');
+    html += `<div class="subhead">TikTok Creative Center · ${esc(label)}</div><div class="tags">${official.slice(0, 30).map((h) =>
+      `<a class="htag official" target="_blank" rel="noopener"${h.category ? ` title="${esc(h.category)}"` : ''} href="https://www.tiktok.com/tag/${encodeURIComponent(h.name)}">#${esc(h.name)}${h.posts ? `<small>${fmt(h.posts)} posts</small>` : h.views ? `<small>${fmt(h.views)} views</small>` : ''}</a>`).join('')}</div>`;
+  }
+  if (creators.length) {
+    html += `<div class="subhead">TikTok creators · ${esc(importLabel('creators'))}</div><div class="tags">${creators.slice(0, 20).map((c) =>
+      `<a class="htag official" target="_blank" rel="noopener" href="${esc(c.url)}" title="${esc(c.handle ? '@' + c.handle : c.name)}">${esc(c.name)}${c.followers ? `<small>${fmt(c.followers)}</small>` : ''}</a>`).join('')}</div>`;
   }
   if (derived.length) {
     html += `<div class="subhead">In current trending videos</div><div class="tags">${derived.slice(0, 30).map((h) =>
       `<span class="htag">#${esc(h.name)}<small>${h.videos}</small></span>`).join('')}</div>`;
   }
   if (!state.providers.tiktok.connected) {
-    html += `<div class="subhead">TikTok · free, opens in your browser</div><div class="cc-links">
-      <a class="htag official" target="_blank" rel="noopener" href="https://ads.tiktok.com/creative/creativeCenter/trends">TikTok Creative Center trends (choose Malaysia) ↗</a></div>`;
+    html += `<div class="subhead">TikTok · free import from Creative Center</div><div class="cc-links">
+      <button class="htag official" data-ttimport>📥 How to import TikTok trends</button>
+      <a class="htag" target="_blank" rel="noopener" href="${CC_PAGES.hashtags}">Open Creative Center ↗</a></div>`;
   }
   $('#hashtags').innerHTML = html || '<div class="empty">Hashtags appear once social sources are connected.</div>';
 }
@@ -429,6 +495,34 @@ function askPassword(error) {
 $('#pwCancel').addEventListener('click', () => $('#pwDialog').close());
 
 $('#refreshAll').addEventListener('click', () => triggerRefresh('all'));
+
+// ── TikTok Creative Center import ────────────────────────────────────
+// The bookmark is built from public/tiktok-bookmarklet.js with this dashboard's address in it.
+async function buildBookmarklet() {
+  const src = await fetch('/tiktok-bookmarklet.js').then((r) => r.text());
+  const code = src.replace(/^\s*\/\/.*$/gm, '').replace('__ORIGIN__', location.origin).trim();
+  return 'javascript:' + encodeURIComponent(code);
+}
+async function openImportDialog() {
+  // Rebuilt every time, so the button never holds an older version of the bookmark.
+  $('#ttBookmarklet').href = await buildBookmarklet();
+  $('#ttDialog').showModal();
+}
+$('#ttBookmarklet').addEventListener('click', (e) => {
+  e.preventDefault();
+  toast("Drag this button onto your bookmarks bar. Don't click it here.");
+});
+$('#ttCopy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('#ttBookmarklet').href);
+    toast('Bookmark code copied');
+  } catch {
+    toast('Copy failed: drag the button instead');
+  }
+});
+$('#ttClose').addEventListener('click', () => $('#ttDialog').close());
+for (const [k, url] of Object.entries(CC_PAGES)) $(`#cc-${k}`).href = url;
+document.addEventListener('click', (e) => { if (e.target.closest('[data-ttimport]')) openImportDialog(); });
 for (const el of [$('#status'), $('#jobStatus')]) {
   el.addEventListener('click', (e) => {
     const b = e.target.closest('[data-refresh]');

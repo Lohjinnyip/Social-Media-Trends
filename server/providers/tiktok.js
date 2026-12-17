@@ -1,4 +1,4 @@
-import { config } from '../config.js';
+import { config, apifyFor } from '../config.js';
 import { runActor } from './apify.js';
 import { pick, toNum, toIso, scoreVideo, dedupe } from './util.js';
 
@@ -6,9 +6,9 @@ const VIDEO_ACTOR = 'clockworks/tiktok-scraper';
 const TRENDS_ACTOR = 'automation-lab/tiktok-trends-scraper';
 
 export const tiktokStatus = () =>
-  config.apifyToken
+  apifyFor('tiktok')
     ? { connected: true, via: 'Apify · clockworks/tiktok-scraper' }
-    : { connected: false, hint: 'Set APIFY_TOKEN in .env to pull trending Malaysian TikToks.' };
+    : { connected: false, hint: config.apifyToken ? 'Off: add tiktok to APIFY_SOURCES in .env.' : 'Set APIFY_TOKEN in .env to pull trending Malaysian TikToks.' };
 
 function normalizeVideo(it) {
   const music = it.musicMeta || it.music || {};

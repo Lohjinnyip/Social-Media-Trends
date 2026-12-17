@@ -1,0 +1,363 @@
+// TikTok Creative Center import: the "Send to Social Pulse" bookmark (public/tiktok-bookmarklet.js)
+// reads the trend list you are viewing and sends its cards here. Nothing here
+// contacts TikTok; we only parse what the bookmark sent.
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { toNum } from './util.js';
+
+export const IMPORT_TYPES = ['hashtags', 'songs', 'creators', 'videos'];
+// The bookmark's current version (its `v`). Older bookmarks still import; the import page asks to replace them.
+export const BOOKMARK_VERSION = 3;
+const MAX_CARDS = 200;
+
+// ── Sanitising what the browser sent ────────────────────────────────
+const str = (v, max = 300) => (typeof v === 'string' ? v.slice(0, max) : '');
+const httpUrl = (v) => {
+  try {
+    const u = new URL(String(v));
+    return /^https?:$/.test(u.protocol) ? u.href.slice(0, 1000) : null;
+  } catch { return null; }
+};
+const strList = (v, max, fn) => (Array.isArray(v) ? v.slice(0, max).map(fn).filter(Boolean) : []);
+
+// Country codes Creative Center puts in its address (?region=MY).
+const REGION_NAMES = {
+  MY: 'Malaysia', SG: 'Singapore', ID: 'Indonesia', TH: 'Thailand', PH: 'Philippines', VN: 'Vietnam',
+  US: 'United States', GB: 'United Kingdom', AU: 'Australia', JP: 'Japan', KR: 'South Korea', TW: 'Taiwan',
+};
+
+/** The region and period in the page address beat what the bookmark guessed from the page text. */
+function fromAddress(pageUrl) {
+  try {
+    const q = new URL(pageUrl).searchParams;
+    const code = (q.get('region') || q.get('country_code') || '').toUpperCase();
+    const period = q.get('period');
+    return {
+      region: /^[A-Z]{2}$/.test(code) ? REGION_NAMES[code] || code : null,
+      period: /^\d{1,3}$/.test(period || '') ? Number(period) : null,
+    };
+  } catch { return {}; }
+}
+
+export function sanitizePayload(body) {
+  const p = body && typeof body === 'object' ? body : {};
+  const pageUrl = httpUrl(p.pageUrl);
+  const addr = pageUrl ? fromAddress(pageUrl) : {};
+  return {
+    v: Number.isInteger(p.v) ? p.v : 1,
+    pageUrl,
+    pageTitle: str(p.pageTitle, 200),
+    capturedAt: Number.isNaN(Date.parse(p.capturedAt)) ? new Date().toISOString() : new Date(p.capturedAt).toISOString(),
+    region: addr.region || str(p.region, 40) || null,
+    period: addr.period ?? (/^\d{1,3}$/.test(String(p.period ?? '')) ? Number(p.period) : null),
+    cards: cleanCards(p.cards, MAX_CARDS),
+    // A second list the bookmark found beside the main one (e.g. TikTok One's video cards).
+    extraCards: cleanCards(p.extraCards, 60),
+  };
+}
+
+function cleanCards(list, max) {
+  return (Array.isArray(list) ? list : []).slice(0, max).map((c) => ({
+    rank: Number.isInteger(c?.rank) && c.rank > 0 && c.rank < 1000 ? c.rank : null,
+    lines: strList(c?.lines, 40, (l) => str(l).trim()),
+    // Links on the card, plus tiktok.com links from the page data (the video, the creator).
+    links: [...new Set([...strList(c?.links, 8, httpUrl), ...strList(c?.meta?.links, 4, (u) => (/^https:\/\/(www\.)?tiktok\.com\/@/.test(String(u)) ? httpUrl(u) : null))])].slice(0, 12),
+    images: strList(c?.images, 4, httpUrl),
+    frames: strList(c?.frames, 2, httpUrl),
+    // Data the page held for the card but didn't print (see dataOf in the bookmark).
+    meta: {
+      ids: strList(c?.meta?.ids, 3, (x) => (/^\d{15,20}$/.test(String(x)) ? String(x) : '')),
+      music: strList(c?.meta?.music, 2, (m) => (m && typeof m.title === 'string' && m.title.trim()
+        ? { title: str(m.title, 200).trim(), author: str(m.author, 200).trim(), id: /^\d{5,20}$/.test(String(m.id)) ? String(m.id) : null, original: !!m.original }
+        : null)),
+      user: str(c?.meta?.user, 60).trim() || null,
+      keys: strList(c?.meta?.keys, 200, (k) => str(k, 80)),
+    },
+  })).filter((c) => c.lines.length);
+}
+
+/** True if most cards are videos: a picture plus a view count (e.g. "Views 44.6M · Likes 5.2M"). */
+export function looksLikeVideos(cards) {
+  if (cards.length < 2) return false;
+  const ok = cards.filter((c) => c.images.length && videoStats(c.lines, readCard(c.lines)).views > 0).length;
+  return ok / cards.length >= 0.5;
+}
+
+/**
+ * A video's stats. In TikTok One's list view the labels sit once in a header row, so a card
+ * only has bare numbers in the columns' order: "4M | 505.4K | 933 | 11.7K" = views, likes,
+ * comments, shares. Used only when the card has no labelled numbers.
+ */
+function videoStats(lines, read) {
+  const m = read.metrics;
+  if (m.views || m.likes) return { views: m.views || 0, likes: m.likes || 0, comments: m.comments || 0, shares: m.shares || 0 };
+  let run = [];
+  let best = [];
+  lines.forEach((l, i) => {
+    if (i > 0 && NUM_RE.test(l)) run.push(l);
+    else run = [];
+    if (run.length > best.length) best = [...run];
+  });
+  if (best.length < 3) return { views: 0, likes: 0, comments: 0, shares: 0 };
+  const [views, likes, comments, shares] = best.map((x) => Math.round(toNum(x.replace('+', ''))));
+  return { views: views || 0, likes: likes || 0, comments: comments || 0, shares: shares || 0 };
+}
+
+// ── Parsing cards ───────────────────────────────────────────────────
+const NUM = String.raw`[\d][\d.,]*\s*[KMB]?\+?`;
+const LABELS = String.raw`video\s+views?|posts?|views?|videos?|followers?|likes?|plays?|uses?|comments?|shares?`;
+const NUM_RE = new RegExp(`^${NUM}$`, 'i');
+const LABEL_RE = new RegExp(`^(${LABELS})$`, 'i');
+const NUM_LABEL_RE = new RegExp(`^(${NUM})\\s+(${LABELS})$`, 'i');
+// "Video views: 66M" — possibly followed by a change figure ("Video views: 66M ↓ 0%").
+const LABEL_NUM_RE = new RegExp(`^(${LABELS})\\s*:?\\s*(${NUM})(?=\\s|$)`, 'i');
+const NOISE_RE = /^(creator profile|tiktok profile|see analytics|view analytics|analytics|details|view details|see details|more|view more|load more|play|pause|share|copy link|trend|trending|popular|breakout|new|new to top 100|approved for business use|commercial music|business use|search|filter|sort by)$/i;
+
+// "00:36" or "00:36 Details": a song's length, sometimes run together with a button label.
+const DURATION_RE = /^\d{1,2}:\d{2}(\s|$)/;
+
+const canonLabel = (l) => ({ 'video view': 'views', 'video views': 'views', post: 'posts', view: 'views', video: 'posts', videos: 'posts', follower: 'followers', like: 'likes', comment: 'comments', share: 'shares', play: 'views', plays: 'views', use: 'posts', uses: 'posts' }[l.toLowerCase().replace(/\s+/g, ' ')] || l.toLowerCase());
+
+/** Split a card's lines into number metrics and plain text lines. */
+function readCard(lines) {
+  const metrics = {};
+  const used = new Set();
+  lines.forEach((line, i) => {
+    let m;
+    if ((m = line.match(NUM_LABEL_RE))) { metrics[canonLabel(m[2])] ??= toNum(m[1].replace('+', '')); used.add(i); }
+    else if ((m = line.match(LABEL_NUM_RE))) { metrics[canonLabel(m[1])] ??= toNum(m[2].replace('+', '')); used.add(i); }
+  });
+  // "Posts" on its own line with the number just before it ("12K / Posts") or just
+  // after it ("Posts / 12K"). A card uses one layout throughout, so pick whichever
+  // pairs more labels; otherwise "12K Posts 3M Views" would pair Posts with 3M.
+  const pairs = (offset) => {
+    const out = [];
+    const taken = new Set(used);
+    lines.forEach((line, i) => {
+      const j = i + offset;
+      if (taken.has(i) || !LABEL_RE.test(line) || j < 0 || j >= lines.length || taken.has(j) || !NUM_RE.test(lines[j])) return;
+      out.push([i, j]);
+      taken.add(i).add(j);
+    });
+    return out;
+  };
+  // A table row: all labels first, then all numbers ("Views / Likes / Comments / 44.6M / 5.2M / 43.4K").
+  for (let i = 0; i < lines.length; i++) {
+    let n = 0;
+    while (i + n < lines.length && !used.has(i + n) && LABEL_RE.test(lines[i + n])) n++;
+    if (n < 2 || ![...Array(n).keys()].every((k) => i + n + k < lines.length && !used.has(i + n + k) && NUM_RE.test(lines[i + n + k]))) continue;
+    for (let k = 0; k < n; k++) {
+      metrics[canonLabel(lines[i + k])] ??= toNum(lines[i + n + k].replace('+', ''));
+      used.add(i + k).add(i + n + k);
+    }
+    i += 2 * n - 1;
+  }
+  const before = pairs(-1);
+  const after = pairs(1);
+  for (const [i, j] of before.length >= after.length ? before : after) {
+    metrics[canonLabel(lines[i])] ??= toNum(lines[j].replace('+', ''));
+    used.add(i).add(j);
+  }
+  for (const k of Object.keys(metrics)) metrics[k] = Math.round(metrics[k]);
+  const flags = {
+    commercial: lines.some((l) => /approved for business use|commercial music/i.test(l)),
+    isNew: lines.some((l) => /^new( to top 100)?$/i.test(l)),
+  };
+  // Text = lines with letters that aren't labels, noise, durations or percentages.
+  const textLines = lines.filter((l, i) => !used.has(i) && /\p{L}/u.test(l) && !NOISE_RE.test(l) && !LABEL_RE.test(l) && !DURATION_RE.test(l));
+  const firstNumber = lines.find((l, i) => !used.has(i) && /^\d{1,3}$/.test(l));
+  return { metrics, textLines, flags, rank: firstNumber ? Number(firstNumber) : null };
+}
+
+// Links into the TikTok app itself (not Creative Center's own pages on ads.tiktok.com).
+const tiktokLink = (links, re) => links.find((u) => /^(www\.|m\.|vm\.|vt\.)?tiktok\.com$/.test(new URL(u).hostname) && re.test(u));
+
+function parseHashtag(card, read) {
+  const tagLine = card.lines.find((l) => /^#\s?\S/u.test(l)) || read.textLines[0] || '';
+  const name = tagLine.replace(/^#\s?/, '').split(/\s+/)[0].replace(/[^\p{L}\p{N}_.]/gu, '');
+  if (!name) return null;
+  return {
+    name,
+    posts: read.metrics.posts || 0,
+    views: read.metrics.views || 0,
+    isNew: read.flags.isNew,
+    // Topic labels under the tag, e.g. "Food & Beverage", "News & Entertainment".
+    category: read.textLines.filter((l) => !/^#/.test(l) && l.length <= 40).join(' · ') || null,
+    url: `https://www.tiktok.com/tag/${encodeURIComponent(name)}`,
+    analyticsUrl: card.links.find((u) => /creativecenter/i.test(u)) || null,
+  };
+}
+
+function parseSong(card, read) {
+  const title = read.textLines[0];
+  if (!title) return null;
+  // The artist is the line right under the title. It can be all digits (e.g. "1119"),
+  // so take that line unless it's a duration, a metric or a button label.
+  const next = card.lines[card.lines.indexOf(title) + 1];
+  const author = next && !DURATION_RE.test(next) && !NOISE_RE.test(next) && !LABEL_RE.test(next) && !NUM_LABEL_RE.test(next) && !LABEL_NUM_RE.test(next)
+    ? next
+    : read.textLines[1] || null;
+  const music = tiktokLink(card.links, /\/music\//);
+  return {
+    id: music?.match(/(\d{8,})/)?.[1] || null,
+    title,
+    author: author || null,
+    // "original sound - creator": voiceovers, sound effects and remixes rather than licensed tracks.
+    original: /^original (sound|audio)\b/i.test(title),
+    cover: card.images[0] || null,
+    commercial: read.flags.commercial,
+    isNew: read.flags.isNew,
+    url: music || `https://www.tiktok.com/search?q=${encodeURIComponent([title, author].filter(Boolean).join(' '))}`,
+    analyticsUrl: card.links.find((u) => /creativecenter/i.test(u)) || null,
+  };
+}
+
+function parseCreator(card, read) {
+  const profile = tiktokLink(card.links, /\/@[^/?#]+/);
+  const handle = profile?.match(/\/@([^/?#]+)/)?.[1] || read.textLines.find((l) => /^@\S+$/.test(l))?.slice(1) || null;
+  const name = read.textLines.find((l) => !/^@/.test(l)) || handle;
+  if (!name) return null;
+  return {
+    name,
+    handle,
+    followers: read.metrics.followers || 0,
+    likes: read.metrics.likes || 0,
+    avatar: card.images[0] || null,
+    url: profile || (handle ? `https://www.tiktok.com/@${encodeURIComponent(handle)}` : `https://www.tiktok.com/search/user?q=${encodeURIComponent(name)}`),
+  };
+}
+
+/** A video's sound from the page data: { id, title, author, original, url }. */
+function soundOf(m) {
+  if (!m?.title) return null;
+  const slug = m.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 60) || 'sound';
+  return {
+    id: m.id,
+    title: m.title,
+    author: m.author || '',
+    original: m.original || /^original (sound|audio)\b/i.test(m.title),
+    url: m.id ? `https://www.tiktok.com/music/${encodeURIComponent(slug)}-${m.id}` : `https://www.tiktok.com/search?q=${encodeURIComponent(`${m.title} ${m.author || ''}`.trim())}`,
+  };
+}
+
+function parseVideo(card, read) {
+  const link = tiktokLink(card.links, /\/video\/\d+/) || card.frames.find((u) => /tiktok\.com\/embed/.test(u)) || tiktokLink(card.links, /./);
+  const id = link?.match(/(?:video|embed\/v2|embed)\/(\d{8,})/)?.[1] || card.meta?.ids?.[0];
+  // TikTok One cards print the username just above their "Creator profile" button.
+  const pIdx = card.lines.findIndex((l) => /^(creator|tiktok) profile$/i.test(l));
+  const userLine = pIdx > 0 && /^@?[\w.]{2,30}$/.test(card.lines[pIdx - 1]) && !NUM_RE.test(card.lines[pIdx - 1]) ? card.lines[pIdx - 1].replace(/^@/, '') : null;
+  // TikTok One's video links use a placeholder "@tiktok"; its userName / userLink hold the real creator.
+  const linkHandle = link?.match(/\/@([^/?#]+)/)?.[1];
+  const profileHandle = card.links.map((u) => u.match(/^https:\/\/(?:www\.)?tiktok\.com\/@([^/?#]+)\/?$/)?.[1]).find(Boolean);
+  const metaHandle = /^@?[\w.]{2,30}$/.test(card.meta?.user || '') ? card.meta.user.replace(/^@/, '') : null;
+  const handle = metaHandle || profileHandle || (linkHandle && linkHandle.toLowerCase() !== 'tiktok' ? linkHandle : null)
+    || read.textLines.find((l) => /^@\S+$/.test(l))?.slice(1) || userLine || linkHandle;
+  // Creative Center's video cards (2026): "[topic] / creator / 456.8K followers / Video views / 40.1M".
+  // The creator is the line just above the followers count; other text lines are topics.
+  const fIdx = card.lines.findIndex((l) => /^[\d.,]+\s*[KMB]?\s+followers?$/i.test(l));
+  const creator = handle || card.meta?.user || (fIdx > 0 && read.textLines.includes(card.lines[fIdx - 1]) ? card.lines[fIdx - 1] : null);
+  const rest = read.textLines.filter((l) => l !== creator && !/^@/.test(l));
+  const caption = link ? rest.sort((a, b) => b.length - a.length)[0] || '' : rest.join(' · ');
+  if (!link && !creator && !caption) return null;
+  // Images: the video cover, a decorative frame, then the creator's avatar.
+  const cover = card.images.find((u) => !/-avt-|savltmreo6/.test(u)) || null;
+  const avatar = card.images.find((u) => /-avt-/.test(u)) || null;
+  const stats = videoStats(card.lines, read);
+  const { views } = stats;
+  return {
+    // One creator can have several videos with the same rounded view count, so include the caption.
+    id: id ? `tt_${id}` : `ttcc_${(creator || '').slice(0, 30)}_${views}_${caption.slice(0, 40)}`,
+    platform: 'tiktok',
+    // No video link on the card (it opens in a pop-up there): use the creator's profile, else a TikTok search.
+    url: id ? `https://www.tiktok.com/${handle ? '@' + handle : '@'}/video/${id}`
+      : link || (handle ? `https://www.tiktok.com/@${encodeURIComponent(handle)}` : `https://www.tiktok.com/search?q=${encodeURIComponent((creator || caption).slice(0, 80))}`),
+    caption: caption || 'Top video on TikTok Creative Center',
+    author: { handle, name: creator || handle, followers: read.metrics.followers || null },
+    thumbnail: cover || avatar,
+    thumbnailFallback: cover && avatar ? avatar : null,
+    postedAt: null,
+    stats,
+    sound: soundOf(card.meta?.music?.[0]),
+    hashtags: [...new Set((caption.match(/#[\p{L}\p{N}_]+/gu) || []).map((h) => h.slice(1).toLowerCase()))],
+    fromCreativeCenter: true,
+  };
+}
+
+const PARSERS = { hashtags: parseHashtag, songs: parseSong, creators: parseCreator, videos: parseVideo };
+
+/** Creative Center sections that are not trend lists (ads, keywords, products). */
+export function nonTrendPage(pageUrl) {
+  const u = (pageUrl || '').toLowerCase();
+  if (/top-?ads/.test(u)) return 'Top Ads (a gallery of paid ads)';
+  if (/keyword/.test(u)) return 'Keyword Insights';
+  if (/top-?products?|product/.test(u)) return 'Top Products';
+  return null;
+}
+
+/** Which Creative Center list the page was: from its address first, then its contents. Null if unsure. */
+export function detectType(payload) {
+  const u = (payload.pageUrl || '').toLowerCase();
+  // TikTok One's User insight page ranks hashtags/topics by video views.
+  if (/hashtag|user-insight/.test(u)) return 'hashtags';
+  if (/music|song|sound/.test(u)) return 'songs';
+  if (/creator/.test(u)) return 'creators';
+  if (/video|\/popular\/(pc|mobile)\//.test(u)) return 'videos';
+  const cards = payload.cards;
+  const share = (fn) => (cards.length ? cards.filter(fn).length / cards.length : 0);
+  if (share((c) => c.lines.some((l) => /^#\s?\S+$/u.test(l))) > 0.5) return 'hashtags';
+  if (share((c) => c.lines.some((l) => /followers?/i.test(l))) > 0.5) return 'creators';
+  if (share((c) => c.frames.length || c.links.some((l) => /\/video\/\d/.test(l))) > 0.5) return 'videos';
+  if (share((c) => c.links.some((l) => /\/(song|music)\//.test(l)) || c.lines.some((l) => DURATION_RE.test(l) || /business use/i.test(l))) > 0.5) return 'songs';
+  return null;
+}
+
+export function parseImport(payload, type = detectType(payload) || 'songs') {
+  const parse = PARSERS[type];
+  const seen = new Set();
+  const items = [];
+  payload.cards.forEach((card, i) => {
+    const read = readCard(card.lines);
+    const item = parse(card, read);
+    if (!item) return;
+    const key = (item.name || item.title || item.id || '').toLowerCase() + '|' + (item.author || '');
+    if (seen.has(key)) return;
+    seen.add(key);
+    item.rank = card.rank || read.rank || i + 1;
+    items.push(item);
+  });
+  // Ranks from the page can repeat if part of the list was missed; keep page order then.
+  const ranks = items.map((x) => x.rank);
+  if (new Set(ranks).size !== ranks.length) items.forEach((x, i) => (x.rank = i + 1));
+  items.sort((a, b) => a.rank - b.rank);
+  return { type, items };
+}
+
+// ── Storage ─────────────────────────────────────────────────────────
+// { hashtags: { items, importedAt, region, period, pageUrl }, songs: …, creators: …, videos: …, lastRaw }
+export function createImportStore(file) {
+  let state = {};
+  return {
+    async load() {
+      try {
+        state = JSON.parse(await readFile(file, 'utf8')) || {};
+        console.log('Loaded TikTok imports from', path.basename(file));
+      } catch {}
+    },
+    get: () => state,
+    async save(payload, type) {
+      const { items } = parseImport(payload, type);
+      if (items.length) {
+        state[type] = { items, importedAt: new Date().toISOString(), capturedAt: payload.capturedAt, region: payload.region, period: payload.period, pageUrl: payload.pageUrl };
+      }
+      // Keep the last raw capture so parsing problems can be diagnosed and fixed.
+      state.lastRaw = { type, ...payload };
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify(state));
+      return { type, items };
+    },
+    async clear(type) {
+      delete state[type];
+      await writeFile(file, JSON.stringify(state)).catch(() => {});
+    },
+  };
+}

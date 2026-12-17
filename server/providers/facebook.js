@@ -1,14 +1,14 @@
-import { config } from '../config.js';
+import { config, apifyFor } from '../config.js';
 import { runActor } from './apify.js';
 import { pick, toNum, toIso, scoreVideo, dedupe, hashtagsFrom } from './util.js';
 
 const ACTOR = 'apify/facebook-posts-scraper';
 const GRAPH = 'https://graph.facebook.com/v21.0';
 
-const useGraph = () => !config.apifyToken && config.facebook.graphToken && config.facebook.graphPages.length;
+const useGraph = () => !apifyFor('facebook') && config.facebook.graphToken && config.facebook.graphPages.length;
 
 export const facebookStatus = () => {
-  if (config.apifyToken) return { connected: true, via: `Apify · facebook-posts-scraper (${config.facebook.pages.length} pages)` };
+  if (apifyFor('facebook')) return { connected: true, via: `Apify · facebook-posts-scraper (${config.facebook.pages.length} pages)` };
   if (useGraph()) return { connected: true, via: 'Meta Graph API · page posts' };
   return {
     connected: false,
@@ -84,7 +84,7 @@ async function fetchViaGraph() {
 
 export async function fetchFacebookVideos() {
   let posts;
-  if (config.apifyToken) {
+  if (apifyFor('facebook')) {
     const since = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10);
     const items = await runActor(ACTOR, {
       startUrls: config.facebook.pages.map((url) => ({ url })),

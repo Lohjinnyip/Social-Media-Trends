@@ -47,9 +47,25 @@ No billing account or card is needed. If you go over the free quota, requests ju
 
 There is no free, official TikTok API for trending videos. TikTok's Research API is limited to approved academics, and its Display API only returns your own videos. Running a hidden browser to scrape TikTok is against TikTok's terms, so it isn't included. Free alternatives:
 
-- The dashboard links to TikTok's **Creative Center trends** page. It's free and lists Malaysia's trending hashtags, songs, videos and creators when you open it in your browser.
+- **Import from Creative Center (free):** TikTok's Creative Center lists Malaysia's trending hashtags, songs, creators and videos. The dashboard gives you a **📥 Send to Social Pulse** bookmark that copies the list you're viewing into the dashboard. See [Import TikTok trends](#import-tiktok-trends-free) below.
 - YouTube Shorts and YouTube's trending music cover much of the same short-video and music trends.
 - Apify's Free plan ($5/month) can run TikTok on its own. Set a long `SOCIAL_REFRESH_MINUTES` and use `npm run check` to see the cost.
+
+### Import TikTok trends (free)
+
+1. On the dashboard, click **📥** on the *TikTok import* chip, or **How to import TikTok trends** in the hashtags panel.
+2. Show your bookmarks bar (Ctrl+Shift+B) and drag **📥 Send to Social Pulse** onto it. You only do this once.
+3. Each day, open a Creative Center list (Hashtags, Songs, Creators or Videos), set the region to **Malaysia**, and press *View more* until the whole list shows.
+4. Click the bookmark. A tab opens showing what was imported, and the dashboard updates live. Repeat for each list.
+
+How it works:
+
+- The bookmark only reads the list already on your screen. It doesn't log in, call TikTok's servers or run in the background.
+- It opens `/import.html` on your dashboard with the list attached, and that page saves it to `data/tiktok-import.json`. Imports survive restarts.
+- Imported hashtags and creators appear in the hashtags panel. Songs appear under *Sounds & music*, with "original sound" entries filed under *Original / SFX*. Videos appear in the TikTok video grid.
+- Each list type keeps its latest import.
+- The bookmark sends raw text and links. The dashboard does the parsing in `server/providers/tiktokImport.js`, so if TikTok changes its page, that parser can be fixed without reinstalling the bookmark. The last raw capture is kept in the same file to help with that.
+- If `REFRESH_PASSWORD` is set, importing asks for it too.
 
 ## Where the data comes from
 
@@ -91,6 +107,9 @@ Estimated monthly cost with the default result counts, worst case:
 - A manual "↻ refresh" on a paid source is throttled to once every 2 min. Each click costs one refresh.
 - Lower `TIKTOK_RESULTS_PER_QUERY`, `IG_RESULTS_LIMIT`, `FB_RESULTS_PER_PAGE`, or the number of queries, hashtags and pages.
 - Set a monthly usage limit in Apify (*Settings → Usage & Billing*) as a hard cap.
+- Use the token for fewer platforms with `APIFY_SOURCES` (for example `APIFY_SOURCES=instagram`). Job sites are switched off separately in `JOB_SOURCES`.
+
+**Instagram only, on Apify's free plan:** set `APIFY_SOURCES=instagram`, remove `jobstreet,linkedin,indeed` from `JOB_SOURCES`, and set `SOCIAL_REFRESH_MINUTES=10080` (once a week). Each pull is 3 hashtags × 10 Reels ≈ $0.08, so the free $5/month covers dozens of pulls. Use the ↻ button on the Instagram panel whenever you want fresh data in between. Refresh intervals are capped at 24 days.
 
 News is free and refreshes every **3 min** (`NEWS_REFRESH_MINUTES`).
 
@@ -141,6 +160,7 @@ server/
   providers/
     apify.js          Starts an Apify actor and waits for its dataset
     tiktok.js         Trending videos + Creative Center trends
+    tiktokImport.js   Parses lists sent by the Creative Center import bookmark
     instagram.js      Reels via Apify, or Meta Graph API fallback
     facebook.js       Page videos via Apify, or Meta Graph API fallback
     youtube.js        YouTube Data API: Malaysia trending chart + music

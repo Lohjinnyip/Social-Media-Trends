@@ -21,6 +21,7 @@ if (!config.apifyToken) {
   if (!res.ok) bad(`token rejected: ${body.error?.message || res.status}`);
   else {
     ok(`signed in as ${body.data.username} (${body.data.plan?.id || 'plan unknown'})`);
+    ok(`used for: ${config.apifySources.join(', ') || 'no social platforms'} (APIFY_SOURCES)`);
     const { body: lim } = await json('https://api.apify.com/v2/users/me/limits', auth);
     const used = lim.data?.current?.monthlyUsageUsd;
     const max = lim.data?.limits?.maxMonthlyUsageUsd;
