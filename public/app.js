@@ -52,6 +52,8 @@ const PLATFORMS = ['tiktok', 'instagram', 'facebook', 'youtube'];
 const CC_PAGES = {
   insight: 'https://ads.tiktok.com/creative/inspiration/user-insight?region=row',
   hashtags: 'https://ads.tiktok.com/creative/creativeCenter/trends/hashtag?region=MY&period=7',
+  // TikTok's songs cleared for business use. Creative Center (2026) no longer has a trending-songs chart.
+  music: 'https://ads.tiktok.com/business/creativecenter/music/pc/en',
 };
 const JOB_SITES = { jobstreet: 'JobStreet', linkedin: 'LinkedIn', indeed: 'Indeed', google: 'Google Jobs', careerjet: 'Careerjet' };
 for (const [k, v] of Object.entries(JOB_SITES)) LABEL[`jobs_${k}`] = v;
