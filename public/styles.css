@@ -415,3 +415,19 @@ dialog.item .vid-meta p { -webkit-line-clamp: 4; }
 #itemOpen[hidden], #itemWatch[hidden] { display: none; }
 
 .watch-empty { margin: 0; font-size: 12.5px; line-height: 1.6; }
+
+/* View-only share links */
+dialog.share { margin: auto; width: min(640px, 94vw); padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--text); }
+dialog.share::backdrop { background: rgba(0, 0, 0, .5); }
+dialog.share .vid-meta p { -webkit-line-clamp: unset; display: block; line-height: 1.5; }
+.share-new { display: flex; gap: 8px; margin: 4px 0 16px; }
+.share-new input { flex: 1; min-width: 0; padding: 8px 10px; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.share-list h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.share-row { display: grid; grid-template-columns: minmax(110px, 160px) minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.share-who { display: grid; min-width: 0; }
+.share-who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-url { min-width: 0; padding: 6px 8px; font: inherit; font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.btn.danger:hover { color: var(--err); border-color: var(--err); }
+@media (max-width: 560px) { .share-row { grid-template-columns: 1fr auto auto; } .share-url { grid-column: 1 / -1; grid-row: 2; } }
+/* Someone who opened a view-only link: nothing that changes the dashboard. */
+body.viewer :is(#refreshAll, [data-refresh], #removeVideos, #restoreVideos, #untagBtn, [data-watch-sound], [data-unwatch], #itemWatch, #pullReminder, #shareBtn, [data-ttimport]) { display: none !important; }

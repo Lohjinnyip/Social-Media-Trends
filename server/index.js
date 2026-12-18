@@ -36,7 +36,8 @@ const history = createHistory(backup, () => imports.get());
 /** After an import or tag change: movement and the week's summary are worked out again. */
 const listsChanged = () => { moves.refresh(); history.changed(); };
 // Sign-in for the whole site (LOGIN_USERNAME + REFRESH_PASSWORD).
-const auth = createAuth({ username: config.loginUsername, password: config.refreshPassword, hosted: config.hosted, secret: config.sessionSecret });
+const auth = createAuth({ username: config.loginUsername, password: config.refreshPassword, hosted: config.hosted, secret: config.sessionSecret,
+  shareById: (id) => imports.shares().find((x) => x.id === id) || null });
 /** An imported list's items; hashtags, topics and songs carry `move` ('new' or places moved) when they changed. */
 const imported = (type) => {
   const items = imports.get()[type]?.items || [];
@@ -369,6 +370,7 @@ app.use(auth.gate);
 app.post('/api/login', express.json({ limit: '2kb' }), auth.login);
 app.post('/api/logout', auth.logout);
 app.get('/api/session', auth.session);
+app.get(auth.SHARE_PATH, auth.openShare);
 app.use(express.static(path.join(ROOT, 'public')));
 
 app.get('/api/state', async (req, res) => {
@@ -480,12 +482,17 @@ app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPas
     if (!items.length) return res.status(422).json({ error: `Could not read any ${type} from that page.`, type, detected });
     console.log(`[tiktok import] ${items.length} ${type} (${payload.region || 'region unknown'})`);
     broadcast();
-    res.json({ type, detected, count: items.length, total, pulls, tag, saved, tags: tagChoices(), region: payload.region, period: payload.period, also, oldBookmark: payload.v < BOOKMARK_VERSION,
+    res.json({ type, detected, count: items.length, total, pulls, tag, saved, tags: tagChoices(), region: payload.region, period: payload.period, also, oldBookmark: !(payload.v >= BOOKMARK_VERSION) && (payload.v === 8 ? "slow" : "old"),
       // On a host that wipes its disk, an import without a backup is lost at the next restart.
       backup: config.hosted || imports.backupStatus() !== 'off' ? imports.backupStatus() : 'local', preview: items.slice(0, 12) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
+});
+
+// The import page asks this after saving: has the copy to GitHub finished? ('saving', 'ok', 'failed', 'off')
+app.post('/api/import/status', express.json({ limit: '1kb' }), requireRefreshPassword, (_req, res) => {
+  res.json({ backup: imports.backupStatus() });
 });
 
 // The tags to offer on the import page: TikTok One's categories, then any others already used.
@@ -616,6 +623,28 @@ app.post('/api/watch', express.json({ limit: '4kb' }), requireRefreshPassword, a
   res.json({ on, count: list.length });
 });
 
+// ── View-only share links (like a Google Drive link): whoever opens one sees the dashboard but can't change it ──
+const MAX_SHARES = 50;
+const shareOut = (x) => ({ id: x.id, name: x.name, at: x.at, path: auth.sharePath(x.id) });
+app.get('/api/shares', auth.ownerOnly, (_req, res) => {
+  res.set('Cache-Control', 'no-store').json({ on: auth.required && auth.ready, shares: imports.shares().map(shareOut) });
+});
+app.post('/api/shares', express.json({ limit: '2kb' }), auth.ownerOnly, requireRefreshPassword, async (req, res) => {
+  if (!auth.required || !auth.ready) return res.status(400).json({ error: 'Share links need the sign-in: set LOGIN_USERNAME and REFRESH_PASSWORD.' });
+  const list = imports.shares();
+  if (list.length >= MAX_SHARES) return res.status(400).json({ error: `You have ${MAX_SHARES} links. Turn one off first.` });
+  const link = { id: auth.newShareId(), name: str(req.body?.name, 60) || `Link ${list.length + 1}`, at: new Date().toISOString() };
+  await imports.setShares([...list, link]);
+  res.json(shareOut(link));
+});
+app.post('/api/shares/off', express.json({ limit: '2kb' }), auth.ownerOnly, requireRefreshPassword, async (req, res) => {
+  const list = imports.shares();
+  const left = list.filter((x) => x.id !== req.body?.id);
+  if (left.length === list.length) return res.status(404).json({ error: 'That link is already off.' });
+  await imports.setShares(left);
+  res.json({ ok: true });
+});
+
 // ?kind=tag|sound&key=… : the item's place on each day its lists were pulled, over the last 4 weeks.
 app.get('/api/history', async (req, res) => {
   const kind = req.query.kind === 'sound' ? 'sound' : 'tag';
@@ -682,3 +711,13 @@ app.listen(config.port, () => {
   if (config.apifyToken) console.log(`\n  Apify cost estimate: ${costSummary()}`);
   console.log();
 });
+
+// Render stops the server (a new deploy, or sleep) with SIGTERM and allows 30 seconds: finish the
+// background copy to GitHub first, so a list imported just before isn't lost.
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.once(sig, async () => {
+    console.log(`\n${sig}: finishing the backup before stopping…`);
+    await Promise.race([imports.flush(), new Promise((r) => setTimeout(r, 25_000))]);
+    process.exit(0);
+  });
+}

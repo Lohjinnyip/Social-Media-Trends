@@ -33,6 +33,14 @@ Online, the whole dashboard is behind a sign-in page: one username and password,
 - The import page the bookmark opens (`/import.html`) is reachable without signing in, because it shows nothing of the dashboard: saving still needs your session or the password.
 - After 30 wrong sign-ins (from anyone) within 15 minutes, new sign-ins wait 15 minutes. Browsers already signed in are not affected.
 
+### View-only share links
+
+**🔗 Share** (top right, signed in) makes a link like Google Drive's "anyone with the link can view": whoever opens it sees the whole dashboard (videos, lists, This week, history charts, the Watching panel, Excel downloads) without your username or password. They can't refresh, import, tag, remove or pin; those buttons are hidden for them and the server refuses them anyway. The header shows **👁 View only**.
+
+- Name each link after who has it. **Turn off** stops that link at once, and anyone who opened it loses access on their next load.
+- The list of links is saved with the imports (so the backup keeps it), but it holds only each link's id: a working link also needs the server's secret, derived from `REFRESH_PASSWORD` (and `SESSION_SECRET`, if set). Changing the password turns every link off; make new ones afterwards.
+- A viewer stays in for 30 days in that browser, as long as the link is on. Opening your own link while signed in keeps you signed in as the owner.
+
 ## Free vs paid sources
 
 | Source | Cost | Key needed |
@@ -96,6 +104,7 @@ A bookmark sends to the dashboard it was dragged from. For the online dashboard,
   3. In Render, open the service → **Environment** → add `GITHUB_TOKEN` with the token. The site restarts on its own.
   4. After the first import, the server log shows the gist's id. Setting it as `GIST_ID` is optional; it only saves a lookup at startup.
 - `npm run check` tests the token. The import page warns when an online import has no backup.
+- The copy to GitHub (about 2 MB) takes a few seconds, so it runs after the import is saved on the server: the import page says "Imported" at once, then "✓ Saved to your backup" when the copy is done. Saves close together share one copy. When Render stops the server, it finishes the copy first.
 - Pulls stack instead of replacing each other, and each is tagged with TikTok One's audience category (the first menu under *Select an audience*, e.g. "Games"). A new pull of a tag replaces that tag's earlier pull; other tags stay for a week. Untagged pulls stack until the day ends (Malaysia time). The import page shows the tag it read and lets you change it (`POST /api/import/tiktok/tag`). The dashboard groups topics by tag, and its 🏷 buttons and video menu show one tag at a time. Earlier days stay in the backup's history. Needs bookmark version 5.
 - To see what the backup holds, open `/backup.html` (the **📦 See saved backup** button in the import pop-up). It shows the saved videos, topics and hashtags as tables and can download them as JSON. Its *Pulled on* menu, grouped by month, shows the data as it was at the end of an earlier day. Recent days are read from the gist's history (its newest 500 saves). Every day is also kept in a monthly archive: one more private gist per month, "Social Pulse: TikTok imports archive · 2026-12", with one file per day. Older days are read from there, so they never run out. Days saved before the archive existed are copied into it when the server starts.
 - To clear old videos off the dashboard, choose a platform tab (and a TikTok tag, if you like) and press **🧹 Remove** in *Trending videos*. With a tag chosen, only that tag's TikTok videos go; otherwise every video in the tab. It needs `REFRESH_PASSWORD`. The videos stay in the saved JSON and the backup (faded on `/backup.html`). A later pull of the same video shows it again, and **↩ Restore** brings back everything removed. Removals are forgotten after 30 days.
@@ -218,4 +227,6 @@ public/               Dashboard (vanilla JS, no build step)
 - `GET /api/history?kind=tag|sound&key=`: one item's place per day over the last 4 weeks. `kind=sound` takes the song's id key (`id:…`).
 - `GET /api/weekly`: the week's summary per list and tag.
 - `POST /api/watch` `{"kind": "tag"|"sound", "key", "label", "hist", "on"}`: pin or unpin.
+- `GET /api/shares`, `POST /api/shares` `{"name"}`, `POST /api/shares/off` `{"id"}`: view-only share links (owner only). `GET /s/<link>` opens one.
+- `POST /api/import/status`: whether the copy to the backup has finished (`saving`, `ok`, `failed`, `off`).
 - `GET /api/media?url=`: relays TikTok/Instagram/Facebook CDN thumbnails and audio, which block hotlinking. Restricted to those CDN hosts only.

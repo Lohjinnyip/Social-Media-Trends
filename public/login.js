@@ -13,6 +13,10 @@ if (s && (!s.required || s.user)) location.replace(next);
 if (s && !s.ready) {
   $('#note').textContent = "Sign-in isn't set up on the server yet. In Render, open the service → Environment and add LOGIN_USERNAME (and REFRESH_PASSWORD if it's missing). The site stays closed until then.";
 }
+// From a share link that was turned off (or copied only in part).
+if (new URLSearchParams(location.search).has('link')) {
+  $('#note').textContent = "This view-only link doesn't work: it was turned off, or only part of it was copied. Ask the person who shared it for a new link.";
+}
 $('#username').focus();
 
 $('#form').addEventListener('submit', async (e) => {

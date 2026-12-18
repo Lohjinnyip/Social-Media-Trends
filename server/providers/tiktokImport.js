@@ -8,7 +8,7 @@ import { toNum } from './util.js';
 // topics: TikTok One's User insight list. Kept apart from hashtags so importing one page doesn't replace the other.
 export const IMPORT_TYPES = ['hashtags', 'topics', 'songs', 'creators', 'videos'];
 // The bookmark's current version (its `v`). Older bookmarks still import; the import page asks to replace them.
-export const BOOKMARK_VERSION = 8;
+export const BOOKMARK_VERSION = 9;
 const MAX_CARDS = 200;
 // Pulls stack up to this many items per tag (untagged pulls count as one more tag), so one busy category
 // can't push another out. Untagged pulls last until the next day; each tag keeps its newest pull for a week.
@@ -430,6 +430,7 @@ export function createImportStore(file, backup = null) {
   let backupError = null;
   let archiveError = null;
   let queue = Promise.resolve();
+  let backupQueue = Promise.resolve();
   // The archive leaves out the last raw capture: it's only for fixing parsing problems.
   const forArchive = ({ lastRaw, ...rest }) => rest;
   /** Copies days that are in the backup's history but not yet in the monthly archive (e.g. from before the archive existed). */
@@ -468,11 +469,25 @@ export function createImportStore(file, backup = null) {
     st.pulls = livePulls(st.pulls, st.items);
     return true;
   }
-  // Writes run one after another so an older save can never land after a newer one.
-  const persist = () => (queue = queue.then(async () => {
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, JSON.stringify(state)).catch((e) => console.error('[tiktok import] save failed:', e.message));
-    if (!backup) return;
+  // Saving has two parts. The file on this machine is written at once, and the change waits only for that.
+  // The copy to GitHub (about 2 MB, plus today's archive file) takes seconds, so it runs in the background.
+  // Saves made close together share one upload, e.g. a TikTok One pull's topics and the videos beside them.
+  // Each part runs one write at a time, so an older save can never land after a newer one.
+  let backupQueued = false;
+  let backupBusy = 0;
+  const persist = () => {
+    const local = (queue = queue.then(async () => {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify(state)).catch((e) => console.error('[tiktok import] save failed:', e.message));
+    }));
+    if (backup && !backupQueued) {
+      backupQueued = true;
+      backupBusy++;
+      backupQueue = backupQueue.then(() => { backupQueued = false; return copyToBackup(); }).catch(() => {}).finally(() => backupBusy--);
+    }
+    return local;
+  };
+  async function copyToBackup() {
     try {
       await backup.save(state);
       backupError = null;
@@ -488,8 +503,10 @@ export function createImportStore(file, backup = null) {
       archiveError = e.message;
       console.error('[tiktok import] archive failed:', e.message);
     }
-  }));
+  }
   return {
+    /** Waits until every save so far is written here and copied to the backup (e.g. before the server stops). */
+    flush: async () => { await queue; await backupQueue; },
     async load() {
       try {
         state = JSON.parse(await readFile(file, 'utf8')) || {};
@@ -515,14 +532,14 @@ export function createImportStore(file, backup = null) {
         await persist();
       }
       // In the background, so startup doesn't wait on GitHub.
-      queue = queue.then(backfill).catch((e) => {
+      backupQueue = backupQueue.then(backfill).catch((e) => {
         archiveError = e.message;
         console.error('[tiktok import] could not fill the archive:', e.message);
       });
     },
     get: () => state,
-    /** 'ok', 'off' (no backup set up) or 'failed'. */
-    backupStatus: () => (!backup ? 'off' : backupError ? 'failed' : 'ok'),
+    /** 'ok', 'saving' (a copy is on its way to GitHub), 'off' (no backup set up) or 'failed'. */
+    backupStatus: () => (!backup ? 'off' : backupBusy ? 'saving' : backupError ? 'failed' : 'ok'),
     /** null, or why the last write to the monthly archive failed. */
     archiveError: () => archiveError,
     /**
@@ -598,6 +615,13 @@ export function createImportStore(file, backup = null) {
     async setWatch(list) {
       if (list.length) state.watch = list;
       else delete state.watch;
+      await persist();
+    },
+    /** View-only share links, [{ id, name, at }]. Only ids: a working link also needs the server's secret. */
+    shares: () => state.shares || [],
+    async setShares(list) {
+      if (list.length) state.shares = list;
+      else delete state.shares;
       await persist();
     },
   };

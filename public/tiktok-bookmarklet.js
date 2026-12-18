@@ -15,22 +15,43 @@
     return;
   }
 
-  const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
-  const text = (el) => (el.innerText || '').trim();
+  // The dashboard tab opens straight away (it says "Reading the TikTok page…") and gets the list
+  // when it's ready, so the click feels instant even on a big page.
+  const win = window.open(`${ORIGIN}/import.html#reading`, '_blank');
+
+  // Reading an element's text or size makes the browser measure the page, so each is read once.
+  const seenVisible = new Map();
+  const seenText = new Map();
+  const visible = (el) => {
+    let v = seenVisible.get(el);
+    if (v === undefined) seenVisible.set(el, (v = !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)));
+    return v;
+  };
+  const text = (el) => {
+    let t = seenText.get(el);
+    if (t === undefined) seenText.set(el, (t = (el.innerText || '').trim()));
+    return t;
+  };
+  const fail = (msg) => {
+    try { win?.close(); } catch {}
+    alert(msg);
+  };
   const inSvg = (el) => !!el.closest('svg,canvas,select,option,[role="listbox"],[role="menu"]');
 
   // Turn a set of marker elements (one per list item) into the list's cards:
   // climb from each marker while the parent still holds only that one marker.
   function cardsFrom(markers) {
-    const set = markers.filter((m, i) => markers.indexOf(m) === i);
-    const count = (el) => set.reduce((n, m) => n + (el.contains(m) ? 1 : 0), 0);
-    const cards = [];
+    const set = [...new Set(markers)];
+    // How many markers each ancestor holds, counted once by walking up from every marker.
+    const held = new Map();
+    for (const m of set) for (let el = m; el; el = el.parentElement) held.set(el, (held.get(el) || 0) + 1);
+    const cards = new Set();
     for (const m of set) {
       let el = m;
-      while (el.parentElement && el.parentElement !== document.body && count(el.parentElement) === 1) el = el.parentElement;
-      if (!cards.includes(el)) cards.push(el);
+      while (el.parentElement && el.parentElement !== document.body && held.get(el.parentElement) === 1) el = el.parentElement;
+      cards.add(el);
     }
-    return expand(cards.filter((c) => text(c).split('\n').filter((l) => l.trim()).length >= 2));
+    return expand([...cards].filter((c) => text(c).split('\n').filter((l) => l.trim()).length >= 2));
   }
 
   // Add same-component siblings the markers missed (e.g. top 3 ranks shown as medal icons).
@@ -71,7 +92,10 @@
 
   // Strategy 2: hashtag labels such as "# viralmalaysia".
   function byHashtag() {
-    const all = [...document.body.querySelectorAll('*')].filter((el) => !inSvg(el) && el.childElementCount <= 3 && /^#\s?[^\s#]{1,100}$/u.test(text(el)) && visible(el));
+    // textContent is cheap (no measuring), so it rules most elements out before innerText is read.
+    const tagLike = /^#\s?[^\s#]{1,100}$/u;
+    const all = [...document.body.querySelectorAll('*')].filter((el) => el.childElementCount <= 3 && el.textContent.length <= 120
+      && tagLike.test(el.textContent.trim()) && !inSvg(el) && tagLike.test(text(el)) && visible(el));
     const deepest = all.filter((el) => !all.some((o) => o !== el && el.contains(o)));
     return { cards: cardsFrom(deepest), ranks: new Map() };
   }
@@ -83,6 +107,9 @@
     for (const el of document.body.querySelectorAll('div,li,a,article,section,tr')) {
       if (typeof el.className !== 'string' || !el.className.trim() || !visible(el)) continue;
       if (needImage && !el.querySelector('img,video')) continue;
+      // No text at all, or far more than a card holds: skip without measuring.
+      const raw = el.textContent;
+      if (!raw.trim() || raw.length > 6000) continue;
       if (exclude.some((x) => x.contains(el) || el.contains(x))) continue;
       const lines = text(el).split('\n').filter((l) => l.trim()).length;
       if (lines < 2 || lines > 40) continue;
@@ -112,7 +139,7 @@
   }
 
   if (!found.cards.length) {
-    alert('Could not find a trend list on this page. Make sure the list is showing (scroll down to it), then click the bookmark again.');
+    fail('Could not find a trend list on this page. Make sure the list is showing (scroll down to it), then click the bookmark again.');
     return;
   }
 
@@ -220,7 +247,7 @@
   const pageText = text(document.body).slice(0, 20000);
   const payload = {
     // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-    v: 8,
+    v: 9,
     filters,
     audience,
     pageUrl: location.href,
@@ -233,8 +260,13 @@
   };
 
   const url = `${ORIGIN}/import.html#${encodeURIComponent(JSON.stringify(payload))}`;
-  const win = window.open(url, '_blank');
-  if (!win) {
+  // Send the list to the tab opened at the start. If the browser blocked that tab, or cut it off
+  // from this page, open it now with the list in its address.
+  let sent = false;
+  try {
+    if (win && !win.closed) { win.location.replace(url); sent = true; }
+  } catch {}
+  if (!sent && !window.open(url, '_blank')) {
     navigator.clipboard?.writeText(JSON.stringify(payload)).then(
       () => alert(`Your browser blocked the pop-up. The list was copied instead: open ${ORIGIN}/import.html and paste it there.`),
       () => alert('Your browser blocked the pop-up. Allow pop-ups for this site and click the bookmark again.'),

@@ -1012,13 +1012,80 @@ setInterval(() => state && (renderStatus(), renderNews()), 15_000);
 function toLogin() {
   location.href = `/login.html?next=${encodeURIComponent(location.pathname + location.search + location.hash)}`;
 }
+// 'owner', or 'viewer' for someone who opened a view-only share link: the page then hides every
+// control that changes something (the server refuses those anyway).
+let role = 'owner';
 (async () => {
   const s = await fetch('/api/session', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
   if (!s?.required || !s.user) return;
   $('#who').hidden = false;
+  if (s.role === 'viewer') {
+    role = 'viewer';
+    document.body.classList.add('viewer');
+    $('#who').textContent = '👁 View only';
+    $('#who').title = `Opened with a view-only link (${s.user}). Nothing can be changed from here.`;
+    if (state) render();
+    return;
+  }
   $('#who').textContent = `👤 ${s.user}`;
   $('#logoutBtn').hidden = false;
+  $('#shareBtn').hidden = false;
 })();
+
+// ── View-only share links: made, copied and turned off here; whoever opens one can look but not change ──
+const fmtDate = (iso) => new Date(iso).toLocaleDateString('en-GB', { timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'short', year: 'numeric' });
+let shares = [];
+function renderShares() {
+  $('#shareList').innerHTML = shares.length
+    ? `<h3>Links that work now · ${shares.length}</h3>` + shares.map((x) => `<div class="share-row">
+        <div class="share-who"><b>${esc(x.name)}</b><small class="muted">Made ${esc(fmtDate(x.at))}</small></div>
+        <input class="share-url" readonly value="${esc(location.origin + x.path)}" aria-label="Link for ${esc(x.name)}">
+        <button type="button" class="btn sm" data-share-copy="${esc(x.id)}">📋 Copy</button>
+        <button type="button" class="btn sm danger" data-share-off="${esc(x.id)}" title="The link stops working, and anyone who opened it loses access">Turn off</button>
+      </div>`).join('')
+    : '<p class="muted">No links yet. Name one above (so you know who has it) and press Create link.</p>';
+}
+async function loadShares() {
+  const r = await fetch('/api/shares', { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
+  if (!r || r.error) return toast(r?.error || 'Could not load the share links');
+  shares = r.shares || [];
+  renderShares();
+}
+$('#shareBtn').addEventListener('click', async () => {
+  $('#shareList').innerHTML = '<p class="muted">Loading…</p>';
+  $('#shareDialog').showModal();
+  $('#shareName').focus();
+  loadShares();
+});
+$('#shareClose').addEventListener('click', () => $('#shareDialog').close());
+$('#shareForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('#shareMake').disabled = true;
+  const r = await postWithPassword('/api/shares', { name: $('#shareName').value.trim() }, 'Create link');
+  $('#shareMake').disabled = false;
+  if (r?.cancelled) return;
+  if (!r || r.error) return toast(r?.error || 'Could not reach server');
+  $('#shareName').value = '';
+  shares.push(r);
+  renderShares();
+  copyText(location.origin + r.path, $(`[data-share-copy="${CSS.escape(r.id)}"]`));
+  toast(`🔗 Link for ${r.name} made and copied`);
+});
+$('#shareList').addEventListener('click', async (e) => {
+  const c = e.target.closest('[data-share-copy]');
+  if (c) return copyText(location.origin + shares.find((x) => x.id === c.dataset.shareCopy).path, c);
+  const off = e.target.closest('[data-share-off]');
+  if (!off) return;
+  const x = shares.find((s) => s.id === off.dataset.shareOff);
+  if (!confirm(`Turn off the link for "${x.name}"?\n\nIt stops working straight away, and anyone who opened it can no longer see the dashboard. You can make a new link any time.`)) return;
+  const r = await postWithPassword('/api/shares/off', { id: x.id }, 'Turn off');
+  if (r?.cancelled) return;
+  if (!r || r.error) return toast(r?.error || 'Could not reach server');
+  shares = shares.filter((s) => s.id !== x.id);
+  renderShares();
+  toast(`Link for ${x.name} turned off`);
+});
+$('#shareList').addEventListener('focusin', (e) => e.target.matches('.share-url') && e.target.select());
 $('#logoutBtn').addEventListener('click', async () => {
   await fetch('/api/logout', { method: 'POST' }).catch(() => {});
   location.href = '/login.html';
@@ -1082,6 +1149,8 @@ function watchNotes() {
 function renderWatch() {
   const list = state.watch || [];
   $('#watchCount').textContent = list.length ? `· ${list.length}` : '';
+  // A view-only visitor sees the owner's pins, but not the how-to for pinning.
+  $('#watchPanel').hidden = !list.length && role === 'viewer';
   if (!list.length) {
     $('#watchList').innerHTML = `<p class="muted watch-empty">Nothing pinned yet. To follow something day by day:<br>
       • <b>Hashtag or topic:</b> click its name in <i>Trending hashtags</i> or <i>This week</i> (or 📈 next to a hashtag in a video), then <b>☆ Watch</b>.<br>

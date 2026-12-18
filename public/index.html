@@ -27,6 +27,7 @@
       <span id="clock" class="clock" title="Malaysia time (MYT)"></span>
       <button id="refreshAll" class="btn">↻ Refresh all</button>
       <button id="themeToggle" class="btn icon" title="Toggle theme" aria-label="Toggle theme">◐</button>
+      <button id="shareBtn" class="btn" hidden title="Make a view-only link for someone">🔗 Share</button>
       <span id="who" class="who" hidden></span>
       <button id="logoutBtn" class="btn" hidden>Sign out</button>
     </div>
@@ -234,6 +235,19 @@
       <button type="button" class="btn" id="itemWatch">☆ Watch</button>
       <a class="btn" id="itemOpen" target="_blank" rel="noopener">Open on TikTok ↗</a>
     </div>
+  </dialog>
+
+  <dialog id="shareDialog" class="share" aria-labelledby="shareTitle">
+    <div class="vid-head">
+      <div class="vid-meta"><h2 id="shareTitle">🔗 Share a view-only link</h2>
+        <p class="muted">Anyone with a link sees the whole dashboard without your username or password. They can't refresh, import, pin or remove anything. Turn a link off and it stops working at once.</p></div>
+      <button type="button" class="btn" id="shareClose" aria-label="Close">✕</button>
+    </div>
+    <form id="shareForm" class="share-new">
+      <input id="shareName" maxlength="60" placeholder="Who is it for? e.g. Marketing team" aria-label="Who the link is for" autocomplete="off" />
+      <button type="submit" class="btn primary" id="shareMake">Create link</button>
+    </form>
+    <div id="shareList" class="share-list"></div>
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

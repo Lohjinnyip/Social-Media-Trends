@@ -17,7 +17,7 @@ const PW_KEY = 'socialPulseImportPassword';
 let password = localStorage.getItem(PW_KEY) || '';
 
 function readHash() {
-  if (location.hash.length < 2) return null;
+  if (location.hash.length < 2 || location.hash === '#reading') return null;
   try {
     const p = JSON.parse(decodeURIComponent(location.hash.slice(1)));
     // Drop the data from the address bar so reloading or sharing the link doesn't carry it.
@@ -81,18 +81,34 @@ async function send(type) {
     ? ` ⚠ This list is for ${res.region}, not Malaysia. On the TikTok page, change the country menu to Malaysia, wait for the list to reload, then click the bookmark again.`
     : '';
   const plus = res.also?.videos ? ` + ${res.also.videos} videos` : '';
-  const old = res.oldBookmark
-    ? ' ⚠ Your bookmark is an old version, so some details are missing. Refresh the dashboard, open "How to import TikTok trends", delete the old bookmark and drag the new one in.'
-    : '';
-  const lost = { ok: ' ✓ Saved to your backup.', off: ' ⚠ This online dashboard has no backup set up, so this list will disappear the next time the server restarts. Set GITHUB_TOKEN on the host (see README).', failed: ' ⚠ The backup copy could not be saved, so this list may disappear the next time the server restarts.' }[res.backup] || '';
+  const old = res.oldBookmark === 'slow'
+    ? ' Tip: a faster bookmark is out (this tab opens at once). To get it, refresh the dashboard, open "How to import TikTok trends", delete the old bookmark and drag the new one in.'
+    : res.oldBookmark
+      ? ' ⚠ Your bookmark is an old version, so some details are missing. Refresh the dashboard, open "How to import TikTok trends", delete the old bookmark and drag the new one in.'
+      : '';
+  const lostText = (b) => ({ ok: ' ✓ Saved to your backup.', saving: ' Copying to your backup…', off: ' ⚠ This online dashboard has no backup set up, so this list will disappear the next time the server restarts. Set GITHUB_TOKEN on the host (see README).', failed: ' ⚠ The backup copy could not be saved, so this list may disappear the next time the server restarts.' }[b] || '');
   // Pulls of the same list on the same day stack, e.g. the "anime" list then the "travel" list.
   const stacked = res.pulls > 1
     ? ` Added to your list: it now has ${res.total} ${NAMES[res.type]} from ${res.pulls} pulls${res.tag ? `, and this pull replaced any earlier "${res.tag}" pull` : ''}.`
     : '';
-  show(`✓ Imported ${res.count} TikTok ${NAMES[res.type]}${plus}`, `${where ? where + '. ' : ''}They're on your dashboard now.${stacked}${notMY}${old}${lost} Wrong type? Pick another below.`, true);
+  const done = (b) => show(`✓ Imported ${res.count} TikTok ${NAMES[res.type]}${plus}`, `${where ? where + '. ' : ''}They're on your dashboard now.${stacked}${notMY}${old}${lostText(b)} Wrong type? Pick another below.`, true);
+  done(res.backup);
   $('#preview').innerHTML = (res.preview || []).map((it) => row(res.type, it)).join('');
   showTag(res);
+  // The copy to GitHub runs after the dashboard has the list; say when it's done.
+  if (res.backup === 'saving') watchBackup(done);
 }
+async function watchBackup(done) {
+  const mine = ++backupWatch;
+  for (let i = 0; i < 40 && mine === backupWatch; i++) {
+    await new Promise((r) => setTimeout(r, 1500));
+    const r = await fetch('/api/import/status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) })
+      .then((x) => x.json()).catch(() => null);
+    if (mine !== backupWatch) return;
+    if (r?.backup && r.backup !== 'saving') return done(r.backup);
+  }
+}
+let backupWatch = 0;
 
 // The pull's tag (TikTok One's audience category), read from the page. Changing it here re-tags what was just saved.
 let saved = [];
@@ -137,9 +153,26 @@ $('#pasteGo').addEventListener('click', () => {
   }
 });
 
+// The bookmark opens this tab first (#reading), then sends the list in the address once it has read the page.
+let waiting = null;
+window.addEventListener('hashchange', () => {
+  const p = readHash();
+  if (!p) return;
+  clearTimeout(waiting);
+  payload = p;
+  $('#pasteBox').hidden = true;
+  send();
+});
+
 payload = readHash();
 if (payload) send();
-else {
+else if (location.hash === '#reading') {
+  show('Reading the TikTok page…', 'The list arrives here in a moment. Keep this tab open.');
+  waiting = setTimeout(() => {
+    $('#pasteBox').hidden = false;
+    show('Still waiting for the list', 'Nothing came from the TikTok page. Close this tab, make sure the list is showing on the TikTok page, and click the bookmark again.', false);
+  }, 30_000);
+} else {
   $('#pasteBox').hidden = false;
   show('Import from TikTok Creative Center', 'Open a Creative Center trends page, choose Malaysia, and click the "Send to Social Pulse" bookmark. It opens this page with the list.');
 }
