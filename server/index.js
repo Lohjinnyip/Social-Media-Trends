@@ -392,6 +392,18 @@ app.post('/api/import/tiktok/tag', express.json({ limit: '4kb' }), requireRefres
   res.json({ tag, changed });
 });
 
+// Take a tag off every pull that has it (e.g. one typed by hand by mistake). The lists stay, untagged.
+app.post('/api/import/tiktok/untag', express.json({ limit: '4kb' }), requireRefreshPassword, async (req, res) => {
+  const tag = cleanTag(req.body?.tag);
+  if (!tag) return res.status(400).json({ error: 'No tag given.' });
+  const pulls = await imports.untag(tag);
+  if (!pulls) return res.status(404).json({ error: `No pulls have the tag "${tag}".` });
+  backupView = null;
+  console.log(`[tiktok import] removed the tag ${tag} from ${pulls} pull(s)`);
+  broadcast();
+  res.json({ tag, pulls });
+});
+
 // What the backup gist holds, for the Backup page (public/backup.html). Read-only, and without the raw
 // capture. Cached briefly so page visits don't spend GitHub's rate limit.
 // ?day=YYYY-MM-DD shows the backup as it was at the end of that day (Malaysia time), from the gist's history.

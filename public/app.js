@@ -353,6 +353,8 @@ function renderVideos() {
   $('#ttTagSel').hidden = !tags.length;
   $('#ttTagSel').innerHTML = `<option value="">🏷 All TikTok tags</option>${tags.map((t) => `<option value="${esc(t)}">🏷 ${esc(t)}</option>`).join('')}`;
   $('#ttTagSel').value = ttTag();
+  $('#untagBtn').hidden = !ttTag();
+  $('#untagBtn').title = `Take the tag "${ttTag()}" off its pulls (videos, topics, hashtags, songs). Nothing is deleted. Needs the refresh password.`;
   const anyConnected = PLATFORMS.some((k) => state.providers[k]?.connected);
   const list = allVideos();
   $('#videoCount').textContent = list.length ? `· ${list.length}` : '';
@@ -707,6 +709,16 @@ $('#removeVideos').addEventListener('click', async () => {
   if (r?.cancelled) return;
   if (!r) return toast('Could not reach server');
   toast(r.error || `Removed ${r.removed} video${r.removed === 1 ? '' : 's'} from the dashboard. Still saved in the backup.`);
+});
+$('#untagBtn').addEventListener('click', async () => {
+  const tag = ttTag();
+  if (!tag || !confirm(`Remove the tag "${tag}"?\n\nIts pulls (videos, topics, hashtags or songs) stay, just without a tag. Untagged pulls are replaced by your next untagged pull of the same list, so they may go after that.`)) return;
+  const r = await postWithPassword('/api/import/tiktok/untag', { tag }, 'Remove tag');
+  if (r?.cancelled) return;
+  if (!r) return toast('Could not reach server');
+  if (r.error) return toast(r.error);
+  setTtTag('');
+  toast(`Removed the tag "${tag}" from ${r.pulls} pull${r.pulls === 1 ? '' : 's'}.`);
 });
 $('#restoreVideos').addEventListener('click', async () => {
   if (!confirm(`Show all ${state.removedVideos} removed videos on the dashboard again?`)) return;

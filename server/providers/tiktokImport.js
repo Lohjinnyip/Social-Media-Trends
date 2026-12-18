@@ -456,6 +456,18 @@ export function createImportStore(file, backup = null) {
     return false;
   };
   const newest = (st) => Math.max(0, ...IMPORT_TYPES.map((t) => Date.parse(st?.[t]?.importedAt) || 0));
+  /** Changes one pull's tag (null for none), without saving. A tagged pull replaces that tag's older pull. */
+  function retagPull(type, at, tag) {
+    const st = state[type];
+    const pull = st?.pulls?.find((p) => p.at === at);
+    if (!pull) return false;
+    pull.tag = tag;
+    const mine = st.items.filter((it) => it.pulledAt === at).map((it) => ({ ...it, tag }));
+    const others = st.items.filter((it) => it.pulledAt !== at && !(tag && it.tag === tag && it.pulledAt < at));
+    st.items = stackItems(mine, others);
+    st.pulls = livePulls(st.pulls, st.items);
+    return true;
+  }
   // Writes run one after another so an older save can never land after a newer one.
   const persist = () => (queue = queue.then(async () => {
     await mkdir(path.dirname(file), { recursive: true });
@@ -545,16 +557,18 @@ export function createImportStore(file, backup = null) {
     },
     /** Changes one pull's tag (fixed by hand on the import page). Its tag's older pull is replaced, as on import. */
     async retag(type, at, tag) {
-      const st = state[type];
-      const pull = st?.pulls?.find((p) => p.at === at);
-      if (!pull) return false;
-      pull.tag = tag;
-      const mine = st.items.filter((it) => it.pulledAt === at).map((it) => ({ ...it, tag }));
-      const others = st.items.filter((it) => it.pulledAt !== at && !(tag && it.tag === tag && it.pulledAt < at));
-      st.items = stackItems(mine, others);
-      st.pulls = livePulls(st.pulls, st.items);
+      if (!retagPull(type, at, tag)) return false;
       await persist();
       return true;
+    },
+    /** Takes a tag off every pull that has it, in every list. The pulls stay, untagged. Returns how many pulls changed. */
+    async untag(tag) {
+      let n = 0;
+      for (const type of IMPORT_TYPES) {
+        for (const p of [...(state[type]?.pulls || [])]) if (p.tag === tag && retagPull(type, p.at, null)) n++;
+      }
+      if (n) await persist();
+      return n;
     },
     async clear(type) {
       delete state[type];
