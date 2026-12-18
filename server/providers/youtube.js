@@ -17,7 +17,7 @@ function isoDuration(s = '') {
   return (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0);
 }
 
-async function chart(params) {
+async function chartPage(params) {
   const qs = new URLSearchParams({
     part: 'snippet,statistics,contentDetails',
     chart: 'mostPopular',
@@ -29,8 +29,29 @@ async function chart(params) {
   const res = await fetch(`${API}?${qs}`, { signal: AbortSignal.timeout(20_000) });
   const body = await res.json();
   if (!res.ok || body.error) throw new Error(`YouTube API: ${body.error?.message || res.status}`);
-  return body.items || [];
+  return body;
 }
+const chart = async (params) => (await chartPage(params)).items || [];
+
+/** The trending chart, up to `max` videos (YouTube serves at most 200), 50 per call. A later page that fails is skipped. */
+async function fullChart(max) {
+  const out = [];
+  let pageToken;
+  do {
+    try {
+      const body = await chartPage(pageToken ? { pageToken } : {});
+      out.push(...(body.items || []));
+      pageToken = body.nextPageToken;
+    } catch (e) {
+      if (!out.length) throw e;
+      break;
+    }
+  } while (pageToken && out.length < max);
+  return out.slice(0, max);
+}
+// Trending videos shows the chart's top 50; the rest (up to 200) only count towards the hashtags.
+const SHOWN = 50;
+const CHART_MAX = 200;
 
 function normalize(it, rank) {
   const sn = it.snippet || {};
@@ -65,12 +86,16 @@ function normalize(it, rank) {
 }
 
 export async function fetchYouTube() {
+  // 4 calls for the chart and 1 for music: 5 of the 10,000 free quota units a day per refresh.
   const [all, music] = await Promise.all([
-    chart({}),
+    fullChart(CHART_MAX),
     chart({ videoCategoryId: MUSIC_CATEGORY, maxResults: '25' }).catch(() => []),
   ]);
+  const videos = all.map(normalize);
   return {
-    videos: all.map(normalize),
+    videos: videos.slice(0, SHOWN),
+    // Chart places 51–200: kept small (no thumbnails or captions), for counting hashtags only.
+    tagVideos: videos.slice(SHOWN).map((v) => ({ id: v.id, platform: 'youtube', hashtags: v.hashtags, stats: { views: v.stats.views } })),
     // Trending music videos in Malaysia — fed into the Sounds & music panel.
     music: music.map((it, i) => ({
       id: it.id,

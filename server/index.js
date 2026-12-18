@@ -190,11 +190,14 @@ function topPerPlatform(sorted, n, per) {
   return sorted.filter((x) => keep.has(x));
 }
 
-/** The hashtags most used by the dashboard's videos: fetched ones and TikTok videos pulled with the bookmark. */
+/**
+ * The hashtags most used by the dashboard's videos: fetched ones and TikTok videos pulled with the bookmark,
+ * plus YouTube's trending chart past the 50 videos shown (up to 200), which count here only.
+ */
 function aggregateHashtags(videos) {
   const skip = new Set(['fyp', 'foryou', 'foryoupage', 'fypシ', 'viral', 'fy', 'xyzbca', 'trending', 'reels', 'tiktok']);
   const map = new Map();
-  for (const v of Object.values(videos).flat()) {
+  for (const v of [...Object.values(videos).flat(), ...(data.youtube.payload?.tagVideos || [])]) {
     for (const h of new Set((v.hashtags || []).map((x) => String(x).toLowerCase()))) {
       if (skip.has(h)) continue;
       const e = map.get(h) || { name: h, videos: 0, views: 0, platforms: [], byPlatform: {} };

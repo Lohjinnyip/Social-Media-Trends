@@ -474,7 +474,7 @@ function renderHashtags() {
   }
   if (derived.length) {
     // Which videos were counted: YouTube's chart, TikTok pulls, … (the number on a chip is how many use the tag).
-    const from = (p === 'all' ? [...new Set(derived.flatMap((h) => h.platforms || []))] : [p]).map((x) => (x === 'tiktok' ? 'TikTok pulls' : PLATFORM_NAMES[x] || x));
+    const from = (p === 'all' ? [...new Set(derived.flatMap((h) => h.platforms || []))] : [p]).map((x) => (x === 'tiktok' ? 'TikTok pulls' : x === 'youtube' ? 'YouTube trending chart (up to 200)' : PLATFORM_NAMES[x] || x));
     html += `<div class="subhead">In current trending videos${from.length ? ` · ${esc(from.join(' + '))}` : ''}</div><div class="tags">${derived.slice(0, 30).map((h) => {
       // With a platform chosen, the number is how many of that platform's videos use the tag.
       const on = onPlatform(h, p);
