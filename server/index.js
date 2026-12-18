@@ -166,7 +166,8 @@ function aggregateSounds(videos) {
   const sorted = [...map.values()]
     .map((s) => ({ ...s, kind: s.original ? 'original' : 'music' }))
     .sort((a, b) => b.videos - a.videos || (a.trendRank ?? 999) - (b.trendRank ?? 999) || (a.ytRank ?? 999) - (b.ytRank ?? 999));
-  return topPerPlatform(sorted, 80, 40);
+  // Generous caps: the page shows the first 60 and has a "Show all" button.
+  return topPerPlatform(sorted, 300, 220);
 }
 
 const PLATFORM_KEYS = ['tiktok', 'instagram', 'facebook', 'youtube'];
@@ -208,7 +209,8 @@ function aggregateHashtags(videos) {
       map.set(h, e);
     }
   }
-  return topPerPlatform([...map.values()].sort((a, b) => b.videos - a.videos || b.views - a.views), 40, 30);
+  // Most tags are used by one video only, so the list is cut: the page shows 30 and has a "Show all" button.
+  return topPerPlatform([...map.values()].sort((a, b) => b.videos - a.videos || b.views - a.views), 300, 150);
 }
 
 function importedVideos() {

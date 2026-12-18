@@ -31,15 +31,14 @@ async function chartPage(params) {
   if (!res.ok || body.error) throw new Error(`YouTube API: ${body.error?.message || res.status}`);
   return body;
 }
-const chart = async (params) => (await chartPage(params)).items || [];
 
-/** The trending chart, up to `max` videos (YouTube serves at most 200), 50 per call. A later page that fails is skipped. */
-async function fullChart(max) {
+/** A trending chart, up to `max` videos (YouTube serves at most 200), 50 per call. A later page that fails is skipped. */
+async function fullChart(max, params = {}) {
   const out = [];
   let pageToken;
   do {
     try {
-      const body = await chartPage(pageToken ? { pageToken } : {});
+      const body = await chartPage(pageToken ? { ...params, pageToken } : params);
       out.push(...(body.items || []));
       pageToken = body.nextPageToken;
     } catch (e) {
@@ -86,18 +85,21 @@ function normalize(it, rank) {
 }
 
 export async function fetchYouTube() {
-  // 4 calls for the chart and 1 for music: 5 of the 10,000 free quota units a day per refresh.
+  // Up to 4 calls for the chart and 4 for music: 8 of the 10,000 free quota units a day per refresh.
   const [all, music] = await Promise.all([
     fullChart(CHART_MAX),
-    chart({ videoCategoryId: MUSIC_CATEGORY, maxResults: '25' }).catch(() => []),
+    fullChart(CHART_MAX, { videoCategoryId: MUSIC_CATEGORY }).catch(() => []),
   ]);
   const videos = all.map(normalize);
+  // YouTube's Malaysia music chart is short (about 30), so the main chart's music videos that aren't in it follow, in chart order.
+  const inMusic = new Set(music.map((it) => it.id));
+  const songs = [...music, ...all.filter((it) => it.snippet?.categoryId === MUSIC_CATEGORY && !inMusic.has(it.id))];
   return {
     videos: videos.slice(0, SHOWN),
     // Chart places 51–200: kept small (no thumbnails or captions), for counting hashtags only.
     tagVideos: videos.slice(SHOWN).map((v) => ({ id: v.id, platform: 'youtube', hashtags: v.hashtags, stats: { views: v.stats.views } })),
     // Trending music videos in Malaysia — fed into the Sounds & music panel.
-    music: music.map((it, i) => ({
+    music: songs.map((it, i) => ({
       id: it.id,
       title: it.snippet?.title || '',
       author: it.snippet?.channelTitle,

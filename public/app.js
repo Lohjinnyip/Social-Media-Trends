@@ -385,6 +385,21 @@ function platformEmpty(p, what) {
 /** A list item's video count (and views) on one platform, or on all of them. */
 const onPlatform = (x, p) => (p === 'all' ? { videos: x.videos || 0, views: x.totalViews ?? x.views ?? 0 } : { videos: x.byPlatform?.[p]?.videos || 0, views: x.byPlatform?.[p]?.views || 0 });
 const byPlatformCount = (list, p) => (p === 'all' ? list : [...list].sort((a, b) => onPlatform(b, p).videos - onPlatform(a, p).videos));
+// ── "Show all" buttons: lists show their top part until opened (until the page is reloaded) ──
+const opened = new Set();
+const capped = (key, list, max) => (opened.has(key) ? list : list.slice(0, max));
+const moreBtn = (key, total, max) => (total > max
+  ? `<button type="button" class="morebtn" data-more="${esc(key)}">${opened.has(key) ? 'Show less' : `Show all ${total} (+${total - max})`}</button>`
+  : '');
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-more]');
+  if (!b) return;
+  const key = b.dataset.more;
+  if (opened.has(key)) opened.delete(key);
+  else opened.add(key);
+  render();
+});
+
 for (const [sel, key] of [['#soundPlatform', 'soundPlatform'], ['#tagPlatform', 'tagPlatform']]) {
   $(sel).addEventListener('click', (e) => {
     const b = e.target.closest('button[data-v]');
@@ -409,7 +424,8 @@ function renderSounds() {
     return;
   }
   const playing = $('#player').dataset.src;
-  $('#sounds').innerHTML = list.map((s, i) => {
+  const moreKey = `sounds:${p}:${ui.soundKind}`;
+  $('#sounds').innerHTML = capped(moreKey, list, 60).map((s, i) => {
     // With a platform chosen, the counts are that platform's videos only.
     const on = onPlatform(s, p);
     const audio = media(s.audioUrl);
@@ -430,7 +446,7 @@ function renderSounds() {
       </div>
       ${audio ? `<button class="play ${playing === audio ? 'on' : ''}" data-audio="${esc(audio)}" aria-label="Preview">${playing === audio ? '❚❚' : '▶'}</button>` : '<span></span>'}
     </div>`;
-  }).join('');
+  }).join('') + moreBtn(moreKey, list.length, 60);
 }
 
 function renderHashtags() {
@@ -449,37 +465,37 @@ function renderHashtags() {
   const creators = tiktokToo ? state.trends.creators || [] : [];
   const derived = byPlatformCount(p === 'all' ? allDerived : allDerived.filter((h) => h.platforms?.includes(p)), p);
   let html = '';
-  const tagList = (list, max = 30) => `<div class="tags">${list.slice(0, max).map((h) =>
-    `<a class="htag official" target="_blank" rel="noopener"${h.category ? ` title="${esc(h.category)}"` : ''} href="https://www.tiktok.com/tag/${encodeURIComponent(h.name)}">#${esc(h.name)}${h.posts ? `<small>${fmt(h.posts)} posts</small>` : h.views ? `<small>${fmt(h.views)} views</small>` : ''}</a>`).join('')}</div>`;
+  const tagList = (key, list, max = 30) => `<div class="tags">${capped(key, list, max).map((h) =>
+    `<a class="htag official" target="_blank" rel="noopener"${h.category ? ` title="${esc(h.category)}"` : ''} href="https://www.tiktok.com/tag/${encodeURIComponent(h.name)}">#${esc(h.name)}${h.posts ? `<small>${fmt(h.posts)} posts</small>` : h.views ? `<small>${fmt(h.views)} views</small>` : ''}</a>`).join('')}${moreBtn(key, list.length, max)}</div>`;
   // Tagged imports (TikTok One's audience categories) get one group per tag, or only the chosen tag.
   const tagged = (title, list, type) => {
     const tags = state.trends.imports?.[type]?.tags || [];
-    if (!tags.length) return `<div class="subhead">${title} · ${esc(importLabel(type))}</div>${tagList(list, state.trends.imports?.[type]?.pulls > 1 ? 60 : 30)}`;
+    if (!tags.length) return `<div class="subhead">${title} · ${esc(importLabel(type))}</div>${tagList(type, list, state.trends.imports?.[type]?.pulls > 1 ? 60 : 30)}`;
     const pick = ttTag();
     const groups = pick ? tags.filter((t) => t.tag === pick) : [...tags, { tag: null }];
     return `<div class="subhead">${title} · ${esc(importLabel(type))}</div>${tagPicker()}` + groups.map((g) => {
       const items = list.filter((h) => (h.tag || null) === g.tag);
-      return items.length ? `<div class="tag-head">🏷 ${esc(g.tag || 'No tag')}${g.at ? ` · pulled ${esc(ago(g.at))}` : ''}</div>${tagList(items, pick ? 60 : 15)}` : '';
+      return items.length ? `<div class="tag-head">🏷 ${esc(g.tag || 'No tag')}${g.at ? ` · pulled ${esc(ago(g.at))}` : ''}</div>${tagList(`${type}:${g.tag || ''}`, items, pick ? 60 : 15)}` : '';
     }).join('');
   };
   if (official.length) {
     const fromApi = state.providers.tiktok.connected && state.sources.tiktokTrends?.updatedAt;
-    html += fromApi ? `<div class="subhead">TikTok trending hashtags · Malaysia, 7 days</div>${tagList(official)}` : tagged('TikTok trending hashtags', official, 'hashtags');
+    html += fromApi ? `<div class="subhead">TikTok trending hashtags · Malaysia, 7 days</div>${tagList('hashtags', official)}` : tagged('TikTok trending hashtags', official, 'hashtags');
   }
   const topics = tiktokToo ? state.trends.topics || [] : [];
   if (topics.length) html += tagged('TikTok One trending topics', topics, 'topics');
   if (creators.length) {
-    html += `<div class="subhead">TikTok creators · ${esc(importLabel('creators'))}</div><div class="tags">${creators.slice(0, 20).map((c) =>
-      `<a class="htag official" target="_blank" rel="noopener" href="${esc(c.url)}" title="${esc(c.handle ? '@' + c.handle : c.name)}">${esc(c.name)}${c.followers ? `<small>${fmt(c.followers)}</small>` : ''}</a>`).join('')}</div>`;
+    html += `<div class="subhead">TikTok creators · ${esc(importLabel('creators'))}</div><div class="tags">${capped('creators', creators, 20).map((c) =>
+      `<a class="htag official" target="_blank" rel="noopener" href="${esc(c.url)}" title="${esc(c.handle ? '@' + c.handle : c.name)}">${esc(c.name)}${c.followers ? `<small>${fmt(c.followers)}</small>` : ''}</a>`).join('')}${moreBtn('creators', creators.length, 20)}</div>`;
   }
   if (derived.length) {
     // Which videos were counted: YouTube's chart, TikTok pulls, … (the number on a chip is how many use the tag).
     const from = (p === 'all' ? [...new Set(derived.flatMap((h) => h.platforms || []))] : [p]).map((x) => (x === 'tiktok' ? 'TikTok pulls' : x === 'youtube' ? 'YouTube trending chart (up to 200)' : PLATFORM_NAMES[x] || x));
-    html += `<div class="subhead">In current trending videos${from.length ? ` · ${esc(from.join(' + '))}` : ''}</div><div class="tags">${derived.slice(0, 30).map((h) => {
+    html += `<div class="subhead">In current trending videos${from.length ? ` · ${esc(from.join(' + '))}` : ''}</div><div class="tags">${capped(`derived:${p}`, derived, 30).map((h) => {
       // With a platform chosen, the number is how many of that platform's videos use the tag.
       const on = onPlatform(h, p);
       return `<span class="htag" title="Used in ${on.videos} video${on.videos === 1 ? '' : 's'}${on.views ? ` · ${fmt(on.views)} views` : ''}${h.platforms?.length ? ` · ${esc(h.platforms.map((x) => PLATFORM_NAMES[x] || x).join(', '))}` : ''}">#${esc(h.name)}<small>${on.videos}</small></span>`;
-    }).join('')}</div>`;
+    }).join('')}${moreBtn(`derived:${p}`, derived.length, 30)}</div>`;
   }
   if (!html && p !== 'all') {
     $('#hashtags').innerHTML = `<div class="empty">${esc(platformEmpty(p, 'hashtags'))}</div>`;

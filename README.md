@@ -29,7 +29,7 @@ News and Google Trends work immediately with no keys. Other panels show setup in
 |---|---|---|
 | Malaysian news (RSS) | Free | No |
 | Google Trends: trending searches in Malaysia | Free | No |
-| YouTube: official Malaysia trending chart + trending music | Free (10,000 quota units/day, about 100 used) | `YOUTUBE_API_KEY` |
+| YouTube: official Malaysia trending chart + trending music | Free (10,000 quota units/day, about 250 used) | `YOUTUBE_API_KEY` |
 | TikTok / Instagram / Facebook via Apify | Paid per result; Free plan gives $5/month | `APIFY_TOKEN` |
 
 ### Get a free YouTube API key (about 5 minutes)
@@ -64,7 +64,7 @@ How it works:
 
 - The bookmark only reads the list already on your screen. It doesn't log in, call TikTok's servers or run in the background.
 - It opens `/import.html` on your dashboard with the list attached, and that page saves it to `data/tiktok-import.json`. Imports survive restarts.
-- Imported hashtags and creators appear in the hashtags panel. Songs appear under *Sounds & music*, with "original sound" entries filed under *Original / SFX*. Videos appear in the TikTok video grid.
+- Imported hashtags and creators appear in the hashtags panel (each list shows its top part; *Show all* opens the rest). Songs appear under *Sounds & music*, with "original sound" entries filed under *Original / SFX*. Videos appear in the TikTok video grid.
 - Each list type keeps its latest import.
 - The bookmark sends raw text and links. The dashboard does the parsing in `server/providers/tiktokImport.js`, so if TikTok changes its page, that parser can be fixed without reinstalling the bookmark. The last raw capture is kept in the same file to help with that.
 - If `REFRESH_PASSWORD` is set, importing asks for it too. The import page remembers it in that browser after it works once.
