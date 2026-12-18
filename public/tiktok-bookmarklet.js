@@ -246,7 +246,7 @@
     const pageText = text(document.body).slice(0, 20000);
     const payload = {
       // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-      v: 10,
+      v: 11,
       filters,
       audience,
       pageUrl: location.href,
@@ -306,21 +306,121 @@
       el.dispatchEvent(new MouseEvent('click', { ...o, buttons: 0 }));
     };
     // The open menu's choices: short one-line items outside the menu box (dropdowns open in a layer of their own).
+    // Group headings (e.g. "…-option-group-label") are not choices.
     const OPTION = '[role="option"],[role="menuitem"],[role="treeitem"],[class*="option" i],[class*="select-item" i],[class*="dropdown-item" i],[class*="menu-item" i],[class*="list-item" i],li';
+    const HEADING = /group[-_]?(label|title|header|name)|optgroup/i;
     const optionEls = (menu) => [...document.querySelectorAll(OPTION)].filter((el) => !menu.contains(el) && shown(el)
-      && label(el) && label(el).length <= 50 && !(el.innerText || '').trim().includes('\n') && !el.querySelector(OPTION));
+      && label(el) && label(el).length <= 50 && !(el.innerText || '').trim().includes('\n') && !el.querySelector(OPTION)
+      && !HEADING.test(String(el.className)));
+    // Where to press to open the menu. Its click handler can sit on an inner part (TikTok One's is on
+    // ".byted-popper-trigger"), and a press only reaches the element pressed and the ones around it, so the
+    // element under the middle of the menu goes first, as with a real click.
+    const strip = (html) => (html || '').replace(/\s(optionslist|style|data-inspector)="[^"]*"/g, '').replace(/\s+/g, ' ');
+    const named = (el) => `${el.tagName.toLowerCase()}.${String(el.className).trim().split(/\s+/).slice(0, 3).join('.')}`;
+    let lastTried = [];
+    let lastPopup = '';
+    const menuTargets = (menu) => {
+      const r = menu.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      const inner = [...menu.querySelectorAll('[class*="trigger" i],[role="combobox"],[aria-haspopup],[class*="selector" i],input')];
+      return [...new Set([hit && menu.contains(hit) ? hit : null, ...inner, menu.firstElementChild, menu].filter(Boolean))].slice(0, 6);
+    };
+    // The box the choices scroll in (a long menu may draw only the rows in view).
+    const scroller = (el) => {
+      for (let b = el?.parentElement; b && b !== document.body; b = b.parentElement) {
+        if (b.scrollHeight > b.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(b).overflowY)) return b;
+      }
+      return null;
+    };
     async function openMenu(menu) {
       const before = new Set(optionEls(menu));
-      const targets = [menu, menu.querySelector('[class*="selector" i],[class*="trigger" i],[class*="input" i],input,[role="combobox"]'), menu.firstElementChild].filter(Boolean);
-      for (const t of [...new Set(targets)]) {
+      const layers = new Set(document.body.children);
+      lastTried = [];
+      for (const t of menuTargets(menu)) {
+        lastTried.push(named(t));
         press(t);
         for (let i = 0; i < 12; i++) {
           await sleep(150);
           const now = optionEls(menu).filter((el) => !before.has(el));
-          if (now.length >= 2) return now;
+          if (now.length >= 2) {
+            const box = scroller(now[0]);
+            return { box, opts: box ? now.filter((el) => box.contains(el)) : now };
+          }
         }
+        // Something opened but no choices were recognised: keep it for "Details for fixing".
+        const layer = [...document.body.children].filter((el) => !layers.has(el) && shown(el)).pop();
+        if (layer && !lastPopup) lastPopup = strip(layer.outerHTML).slice(0, 2500);
       }
-      return [];
+      return { box: null, opts: [] };
+    }
+    // Visit every choice of the open menu, scrolling through it when it is long; stops when visit returns true.
+    async function eachChoice(menu, opened, visit) {
+      for (const el of opened.opts) if (visit(el)) return true;
+      const box = opened.box;
+      if (!box) return false;
+      box.scrollTop = 0;
+      await sleep(120);
+      for (let i = 0; i < 300; i++) {
+        for (const el of optionEls(menu).filter((x) => box.contains(x))) if (visit(el)) return true;
+        if (box.scrollTop + box.clientHeight >= box.scrollHeight - 2) return false;
+        box.scrollTop += Math.max(30, Math.floor(box.clientHeight * 0.7));
+        await sleep(120);
+      }
+      return false;
+    }
+    // Find a choice by name (scrolling if needed) and bring it into view. A long menu may draw its rows afresh
+    // when it scrolls, so the row drawn there now is returned.
+    async function reach(menu, opened, name, also = () => true) {
+      let hit = null;
+      await eachChoice(menu, opened, (el) => (sameName(label(el), name) && also(el) ? (hit = el, true) : false));
+      if (!hit) return null;
+      hit.scrollIntoView?.({ block: 'nearest' });
+      await sleep(150);
+      if (!hit.isConnected) hit = optionEls(menu).find((el) => (!opened.box || opened.box.contains(el)) && sameName(label(el), name)) || null;
+      return hit;
+    }
+    async function menuNames(menu) {
+      const opened = await openMenu(menu);
+      const names = [];
+      await eachChoice(menu, opened, (el) => { const n = label(el); if (!names.includes(n)) names.push(n); });
+      if (opened.box) opened.box.scrollTop = 0;
+      closeMenu(menu);
+      return names;
+    }
+    // Ticked in the menu (menus that keep several choices mark them).
+    const isPicked = (el) => {
+      for (let c = el, i = 0; c && i < 4; c = c.parentElement, i++) {
+        if (c.getAttribute('aria-selected') === 'true' || c.getAttribute('aria-checked') === 'true' || /selected|checked/i.test(String(c.className))) return true;
+        if (c.querySelector?.('input[type="checkbox"]:checked')) return true;
+      }
+      return false;
+    };
+    // Switch the menu to a category; '' when done, else what went wrong. In a menu that keeps several
+    // choices (it stays open after a pick), the category before is taken off again.
+    async function choose(menu, name, previous) {
+      const opened = await openMenu(menu);
+      const pick = await reach(menu, opened, name);
+      if (!pick) {
+        closeMenu(menu);
+        return opened.opts.length ? `"${name}" isn't in the menu.` : "TikTok's category menu didn't open.";
+      }
+      const box = opened.box || scroller(pick);
+      const layer = box || pick;
+      press(innermost(pick));
+      await sleep(400);
+      // Still open after the pick: a menu that keeps several choices.
+      if (layer.isConnected && shown(layer)) {
+        if (previous && !sameName(name, previous)) {
+          const now = { box, opts: optionEls(menu).filter((x) => !box || box.contains(x)) };
+          const old = await reach(menu, now, previous, isPicked);
+          if (old && isPicked(old)) {
+            press(innermost(old));
+            await sleep(300);
+          }
+        }
+        closeMenu(menu);
+      }
+      return '';
     }
     function closeMenu(menu) {
       for (const t of [document.activeElement, document.body, document]) t?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
@@ -336,8 +436,10 @@
       return el;
     };
     const debug = (menu, extra = {}) => ({
-      menu: (menu?.outerHTML || '').replace(/\s+/g, ' ').slice(0, 1500),
+      menu: strip(menu?.outerHTML).slice(0, 2500),
       choices: optionEls(menu || document.body).slice(0, 40).map((el) => `${el.tagName.toLowerCase()}.${String(el.className).slice(0, 60)}: ${label(el)}`),
+      pressed: lastTried,
+      popup: lastPopup,
       url: location.href,
       ...extra,
     });
@@ -362,11 +464,9 @@
       try {
         // The categories in the menu.
         let menu = start.menu;
-        const opened = await openMenu(menu);
-        const names = [...new Set(opened.map(label))];
+        const names = await menuNames(menu);
         // The category on screen, written as in the menu.
         const current = names.find((n) => sameName(start.payload.audience, n)) || start.payload.audience;
-        closeMenu(menu);
         await sleep(200);
         // Hello until the window has loaded and answers (the dashboard may be waking up).
         for (let i = 0; i < 300 && !acked && !win.closed; i++) {
@@ -388,14 +488,11 @@
             payload = readPage().payload || start.payload;
           } else {
             menu = readPage().menu || menu;
-            const opts = await openMenu(menu);
-            const pick = opts.find((el) => sameName(label(el), name));
-            if (!pick) {
-              closeMenu(menu);
-              say({ type: 'fail', category: name, error: opts.length ? `"${name}" isn't in the menu.` : "TikTok's category menu didn't open.", debug: debug(menu, { wanted: name }) });
+            const problem = await choose(menu, name, onScreen);
+            if (problem) {
+              say({ type: 'fail', category: name, error: problem, debug: debug(menu, { wanted: name }) });
               continue;
             }
-            press(innermost(pick));
             // Wait for the menu to show the new category and the list to change, then for it to settle.
             let last = null;
             let same = 0;
@@ -425,8 +522,7 @@
         // Put the menu back where it was.
         if (!sameName(onScreen, current) && !win.closed) {
           menu = readPage().menu || menu;
-          const back = (await openMenu(menu)).find((el) => sameName(label(el), current));
-          if (back) press(innermost(back)); else closeMenu(menu);
+          await choose(menu, current, onScreen);
         }
         say({ type: 'done' });
       } catch (err) {
