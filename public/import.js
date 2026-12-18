@@ -48,7 +48,7 @@ function row(type, it) {
 }
 
 // What the import page says about the copy to GitHub.
-const lostText = (b) => ({ ok: ' ✓ Saved to your backup.', saving: ' Copying to your backup…', off: ' ⚠ This online dashboard has no backup set up, so this list will disappear the next time the server restarts. Set GITHUB_TOKEN on the host (see README).', failed: ' ⚠ The backup copy could not be saved, so this list may disappear the next time the server restarts.' }[b] || '');
+const lostText = (b) => ({ ok: ' ✓ Saved to your backup.', saving: ' Copying to your backup…', off: ' ⚠ This online dashboard has no backup set up, so this list will disappear the next time the server restarts. Set GITHUB_TOKEN on the host (see README).', failed: ' ⚠ The backup copy could not be saved yet (GitHub may be limiting saves for a while); the dashboard tries again by itself. Until then this list is only on this server.' }[b] || '');
 async function send(type) {
   show('Importing…', 'Saving the list to your dashboard.');
   $('#tagRow').hidden = true;

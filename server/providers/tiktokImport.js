@@ -427,6 +427,9 @@ function livePulls(pulls, items) {
 }
 
 // ── Storage ─────────────────────────────────────────────────────────
+const BACKUP_QUIET_MS = Number(process.env.BACKUP_QUIET_MS) || 15_000;
+const BACKUP_MOST_MS = 120_000;
+const BACKUP_RETRY_MS = 5 * 60_000;
 // { hashtags: { items, importedAt, region, period, pageUrl }, songs: …, creators: …, videos: …, lastRaw }
 // `backup` (optional, from gistBackup.js) keeps a copy off this machine, for hosts that wipe their disk.
 export function createImportStore(file, backup = null) {
@@ -475,29 +478,52 @@ export function createImportStore(file, backup = null) {
   }
   // Saving has two parts. The file on this machine is written at once, and the change waits only for that.
   // The copy to GitHub (about 2 MB, plus today's archive file) takes seconds, so it runs in the background.
-  // Saves made close together share one upload, e.g. a TikTok One pull's topics and the videos beside them.
+  // The upload waits until saves stop for BACKUP_QUIET_MS (BACKUP_MOST_MS at most), so a pull of 17 categories,
+  // one save each, is one upload and not 17: GitHub allows 100 gist updates an hour per account (each upload is
+  // two: the backup and today's archive file), and that hour is shared by every dashboard on the account.
   // Each part runs one write at a time, so an older save can never land after a newer one.
-  let backupQueued = false;
   let backupBusy = 0;
+  let backupPending = false;
+  let backupTimer = null;
+  let waitingSince = 0;
   const persist = () => {
     const local = (queue = queue.then(async () => {
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, JSON.stringify(state)).catch((e) => console.error('[tiktok import] save failed:', e.message));
     }));
-    if (backup && !backupQueued) {
-      backupQueued = true;
-      backupBusy++;
-      backupQueue = backupQueue.then(() => { backupQueued = false; return copyToBackup(); }).catch(() => {}).finally(() => backupBusy--);
+    if (backup) {
+      backupPending = true;
+      waitingSince ||= Date.now();
+      clearTimeout(backupTimer);
+      backupTimer = setTimeout(startBackup, Math.max(0, Math.min(BACKUP_QUIET_MS, waitingSince + BACKUP_MOST_MS - Date.now())));
     }
     return local;
   };
+  /** Starts the waiting upload now (if any); resolves when every upload so far is done. */
+  function startBackup() {
+    clearTimeout(backupTimer);
+    backupTimer = null;
+    if (!backupPending) return backupQueue;
+    backupPending = false;
+    waitingSince = 0;
+    backupBusy++;
+    return (backupQueue = backupQueue.then(copyToBackup).catch(() => {}).finally(() => backupBusy--));
+  }
   async function copyToBackup() {
     try {
       await backup.save(state);
       backupError = null;
     } catch (e) {
       backupError = e.message;
-      console.error('[tiktok import] backup failed:', e.message);
+      // Tried again by itself: when GitHub's limit lifts, else in a few minutes (unless a newer save comes first).
+      const wait = e.retryAt ? Math.max(e.retryAt - Date.now() + 5_000, 5_000) : BACKUP_RETRY_MS;
+      console.error(`[tiktok import] backup failed: ${e.message}. Trying again in ${Math.ceil(wait / 60_000)} min.`);
+      if (!backupPending) {
+        backupPending = true;
+        backupTimer = setTimeout(startBackup, wait);
+      }
+      // The archive would be refused too; it goes with the retry.
+      return;
     }
     // Today's file in this month's archive: the day's last save is what the archive keeps.
     try {
@@ -510,7 +536,7 @@ export function createImportStore(file, backup = null) {
   }
   return {
     /** Waits until every save so far is written here and copied to the backup (e.g. before the server stops). */
-    flush: async () => { await queue; await backupQueue; },
+    flush: async () => { await queue; await startBackup(); },
     async load() {
       try {
         state = JSON.parse(await readFile(file, 'utf8')) || {};
@@ -526,6 +552,10 @@ export function createImportStore(file, backup = null) {
           state = saved;
           await writeFile(file, JSON.stringify(state)).catch(() => {});
           console.log('Loaded TikTok imports from the backup gist');
+        } else if (newest(state) > newest(saved)) {
+          // The last copy to GitHub didn't get through before a restart (e.g. GitHub was limiting saves): send it now.
+          console.log('[tiktok import] the backup is older than this machine\'s copy; copying it there');
+          persist();
         }
       } catch (e) {
         backupError = e.message;
@@ -543,7 +573,7 @@ export function createImportStore(file, backup = null) {
     },
     get: () => state,
     /** 'ok', 'saving' (a copy is on its way to GitHub), 'off' (no backup set up) or 'failed'. */
-    backupStatus: () => (!backup ? 'off' : backupBusy ? 'saving' : backupError ? 'failed' : 'ok'),
+    backupStatus: () => (!backup ? 'off' : backupBusy ? 'saving' : backupError ? 'failed' : backupPending ? 'saving' : 'ok'),
     /** null, or why the last write to the monthly archive failed. */
     archiveError: () => archiveError,
     /**

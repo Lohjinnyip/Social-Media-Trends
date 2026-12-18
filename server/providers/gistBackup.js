@@ -42,7 +42,16 @@ export function createGistBackup({ token, gistId, apiUrl, name } = {}) {
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(20_000),
     });
-    if (!res.ok) throw new Error(`GitHub ${res.status}: ${(await res.json().catch(() => ({}))).message || res.statusText}`);
+    if (!res.ok) {
+      const err = new Error(`GitHub ${res.status}: ${(await res.json().catch(() => ({}))).message || res.statusText}`);
+      // A rate limit says when it lifts: gist updates allow 100 an hour per GitHub account, shared by every
+      // dashboard using that account. The store waits until then and tries again.
+      const after = Number(res.headers.get('retry-after'));
+      const reset = Number(res.headers.get('x-ratelimit-reset'));
+      if (after > 0) err.retryAt = Date.now() + after * 1000;
+      else if ((res.status === 403 || res.status === 429) && res.headers.get('x-ratelimit-remaining') === '0' && reset > 0) err.retryAt = reset * 1000;
+      throw err;
+    }
     return res;
   };
 
