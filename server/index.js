@@ -131,12 +131,13 @@ function aggregateSounds(videos) {
     const s = v.sound;
     if (!s?.title) continue;
     const key = keyFor(s, v.platform);
-    const e = map.get(key) || { ...s, key, platforms: [], videos: 0, totalViews: 0, examples: [] };
+    const e = map.get(key) || { ...s, key, platforms: [], videos: 0, totalViews: 0, examples: [], byPlatform: {} };
     if (!e.platforms.includes(v.platform)) e.platforms.push(v.platform);
     if (v.platform === 'tiktok') { e.url = s.url || e.url; e.audioUrl ||= s.audioUrl; e.cover ||= s.cover; }
     e.url ||= s.url;
     e.videos += 1;
     e.totalViews += v.stats.views;
+    countFor(e, v);
     if (e.examples.length < 3) e.examples.push({ url: v.url, thumbnail: v.thumbnail, author: v.author?.handle });
     map.set(key, e);
     if (s.id) byId.set(`${v.platform}:${s.id}`, key);
@@ -162,10 +163,31 @@ function aggregateSounds(videos) {
   for (const m of data.youtube.payload?.music || []) {
     map.set(`youtube:${m.id}`, { ...m, key: `youtube:${m.id}`, platforms: ['youtube'], videos: 0, totalViews: m.views, examples: [], ytRank: m.rank });
   }
-  return [...map.values()]
+  const sorted = [...map.values()]
     .map((s) => ({ ...s, kind: s.original ? 'original' : 'music' }))
-    .sort((a, b) => b.videos - a.videos || (a.trendRank ?? 999) - (b.trendRank ?? 999) || (a.ytRank ?? 999) - (b.ytRank ?? 999))
-    .slice(0, 80);
+    .sort((a, b) => b.videos - a.videos || (a.trendRank ?? 999) - (b.trendRank ?? 999) || (a.ytRank ?? 999) - (b.ytRank ?? 999));
+  return topPerPlatform(sorted, 80, 40);
+}
+
+const PLATFORM_KEYS = ['tiktok', 'instagram', 'facebook', 'youtube'];
+/** Counts a video towards an entry's own platform: byPlatform = { tiktok: { videos, views }, … }. */
+function countFor(e, v) {
+  const c = (e.byPlatform[v.platform] ||= { videos: 0, views: 0 });
+  c.videos += 1;
+  c.views += v.stats?.views || 0;
+}
+/**
+ * The first `n` of a sorted list, plus each platform's own top `per` (by its own video count), so the
+ * dashboard's platform buttons aren't left empty when one platform has most of the videos. Keeps the list's order.
+ */
+function topPerPlatform(sorted, n, per) {
+  const keep = new Set(sorted.slice(0, n));
+  for (const p of PLATFORM_KEYS) {
+    sorted.filter((x) => x.platforms?.includes(p))
+      .sort((a, b) => (b.byPlatform?.[p]?.videos || 0) - (a.byPlatform?.[p]?.videos || 0))
+      .slice(0, per).forEach((x) => keep.add(x));
+  }
+  return sorted.filter((x) => keep.has(x));
 }
 
 /** The hashtags most used by the dashboard's videos: fetched ones and TikTok videos pulled with the bookmark. */
@@ -175,14 +197,15 @@ function aggregateHashtags(videos) {
   for (const v of Object.values(videos).flat()) {
     for (const h of new Set((v.hashtags || []).map((x) => String(x).toLowerCase()))) {
       if (skip.has(h)) continue;
-      const e = map.get(h) || { name: h, videos: 0, views: 0, platforms: [] };
+      const e = map.get(h) || { name: h, videos: 0, views: 0, platforms: [], byPlatform: {} };
       e.videos += 1;
       e.views += v.stats?.views || 0;
       if (!e.platforms.includes(v.platform)) e.platforms.push(v.platform);
+      countFor(e, v);
       map.set(h, e);
     }
   }
-  return [...map.values()].sort((a, b) => b.videos - a.videos || b.views - a.views).slice(0, 40);
+  return topPerPlatform([...map.values()].sort((a, b) => b.videos - a.videos || b.views - a.views), 40, 30);
 }
 
 function importedVideos() {

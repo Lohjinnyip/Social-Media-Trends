@@ -31,7 +31,7 @@ function until(iso) {
 
 // ── State ────────────────────────────────────────────────────────────
 let state = null;
-const ui = { platform: 'all', sort: 'score', ttTag: '', soundKind: 'all', lang: 'all', tab: 'social', jobSource: 'all', jobQuery: 'all', jobSort: 'newest' };
+const ui = { platform: 'all', sort: 'score', ttTag: '', soundKind: 'all', soundPlatform: 'all', tagPlatform: 'all', lang: 'all', tab: 'social', jobSource: 'all', jobQuery: 'all', jobSort: 'newest' };
 let jobSearch = '';
 const seenNews = new Set();
 let firstNewsLoad = true;
@@ -371,14 +371,47 @@ function renderVideos() {
   $('#videos').innerHTML = list.slice(0, 120).map(videoCard).join('');
 }
 
+// ── Platform buttons for the Sounds and Hashtags panels ──
+/** Fills a panel's All / TikTok / Instagram / Facebook / YouTube buttons. Empty platforms are dimmed; `what` names the count shown on hover. */
+function platformSeg(el, key, counts, what = '') {
+  el.innerHTML = ['all', ...PLATFORMS].map((p) => `<button type="button" data-v="${p}" class="${ui[key] === p ? 'on' : ''}${p !== 'all' && !counts[p] ? ' none' : ''}"${what ? ` title="${counts[p] || 0} ${what}"` : ''}>${p === 'all' ? 'All' : PLATFORM_NAMES[p]}</button>`).join('');
+}
+/** Why a platform has nothing in a panel. */
+function platformEmpty(p, what) {
+  const name = PLATFORM_NAMES[p];
+  if (p === 'tiktok') return `No TikTok ${what} yet. They come from your TikTok pulls.`;
+  return state.providers[p]?.connected ? `No ${name} ${what} in the current videos.` : `${name} isn't connected, so there are no ${name} ${what} yet.`;
+}
+/** A list item's video count (and views) on one platform, or on all of them. */
+const onPlatform = (x, p) => (p === 'all' ? { videos: x.videos || 0, views: x.totalViews ?? x.views ?? 0 } : { videos: x.byPlatform?.[p]?.videos || 0, views: x.byPlatform?.[p]?.views || 0 });
+const byPlatformCount = (list, p) => (p === 'all' ? list : [...list].sort((a, b) => onPlatform(b, p).videos - onPlatform(a, p).videos));
+for (const [sel, key] of [['#soundPlatform', 'soundPlatform'], ['#tagPlatform', 'tagPlatform']]) {
+  $(sel).addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-v]');
+    if (!b) return;
+    ui[key] = b.dataset.v;
+    saveUi();
+    render();
+  });
+}
+
 function renderSounds() {
-  const list = state.sounds.filter((s) => ui.soundKind === 'all' || s.kind === ui.soundKind);
+  const p = ui.soundPlatform;
+  const ofKind = state.sounds.filter((s) => ui.soundKind === 'all' || s.kind === ui.soundKind);
+  platformSeg($('#soundPlatform'), 'soundPlatform', Object.fromEntries(['all', ...PLATFORMS].map((x) => [x, x === 'all' ? ofKind.length : ofKind.filter((s) => s.platforms?.includes(x)).length])), 'sounds');
+  const list = byPlatformCount(p === 'all' ? ofKind : ofKind.filter((s) => s.platforms?.includes(p)), p);
+  if (!list.length && p !== 'all') {
+    $('#sounds').innerHTML = `<div class="empty">${esc(platformEmpty(p, 'sounds'))}</div>`;
+    return;
+  }
   if (!list.length) {
     $('#sounds').innerHTML = `<div class="empty">${['tiktok', 'instagram', 'youtube'].some((k) => state.providers[k].connected) ? 'Sounds appear after the first refresh.' : 'Connect YouTube (free) for Malaysia\'s trending music, or TikTok/Instagram for the sounds used in trending videos.'}</div>`;
     return;
   }
   const playing = $('#player').dataset.src;
   $('#sounds').innerHTML = list.map((s, i) => {
+    // With a platform chosen, the counts are that platform's videos only.
+    const on = onPlatform(s, p);
     const audio = media(s.audioUrl);
     const link = s.url || s.examples?.[0]?.url || '#';
     return `<div class="srow">
@@ -393,7 +426,7 @@ function renderSounds() {
           ${(s.platforms || []).map((p) => `<span class="tag ${{ instagram: 'ig', youtube: 'yt', tiktok: 'tt' }[p]}">${{ instagram: 'IG', youtube: 'YT', tiktok: 'TT' }[p]}</span>`).join('')}
           ${esc(s.author || '')}
         </div>
-        <div class="smeta">${s.videos ? `${s.videos} trending video${s.videos > 1 ? 's' : ''}${s.totalViews ? ' · ' + fmt(s.totalViews) + ' views' : ''}` : s.ytRank ? `Trending music video · ${fmt(s.totalViews)} views` : s.creativeCenter ? `TikTok Creative Center${s.commercial ? ' · OK for business use' : ''}` : 'Trending on TikTok Explore'}</div>
+        <div class="smeta">${on.videos ? `${on.videos} trending video${on.videos > 1 ? 's' : ''}${on.views ? ' · ' + fmt(on.views) + ' views' : ''}` : s.ytRank ? `Trending music video · ${fmt(s.totalViews)} views` : s.creativeCenter ? `TikTok Creative Center${s.commercial ? ' · OK for business use' : ''}` : 'Trending on TikTok Explore'}</div>
       </div>
       ${audio ? `<button class="play ${playing === audio ? 'on' : ''}" data-audio="${esc(audio)}" aria-label="Preview">${playing === audio ? '❚❚' : '▶'}</button>` : '<span></span>'}
     </div>`;
@@ -401,9 +434,20 @@ function renderSounds() {
 }
 
 function renderHashtags() {
-  const official = state.trends.hashtags || [];
-  const creators = state.trends.creators || [];
-  const derived = state.hashtags || [];
+  // TikTok's own lists (trending hashtags, TikTok One topics, creators) show under All and TikTok;
+  // "In current trending videos" is filtered to the chosen platform's videos.
+  const p = ui.tagPlatform;
+  const tiktokToo = p === 'all' || p === 'tiktok';
+  const allDerived = state.hashtags || [];
+  const fromVideos = (x) => allDerived.filter((h) => h.platforms?.includes(x)).length;
+  platformSeg($('#tagPlatform'), 'tagPlatform', {
+    all: 1,
+    tiktok: (state.trends.hashtags?.length || 0) + (state.trends.topics?.length || 0) + (state.trends.creators?.length || 0) + fromVideos('tiktok'),
+    instagram: fromVideos('instagram'), facebook: fromVideos('facebook'), youtube: fromVideos('youtube'),
+  });
+  const official = tiktokToo ? state.trends.hashtags || [] : [];
+  const creators = tiktokToo ? state.trends.creators || [] : [];
+  const derived = byPlatformCount(p === 'all' ? allDerived : allDerived.filter((h) => h.platforms?.includes(p)), p);
   let html = '';
   const tagList = (list, max = 30) => `<div class="tags">${list.slice(0, max).map((h) =>
     `<a class="htag official" target="_blank" rel="noopener"${h.category ? ` title="${esc(h.category)}"` : ''} href="https://www.tiktok.com/tag/${encodeURIComponent(h.name)}">#${esc(h.name)}${h.posts ? `<small>${fmt(h.posts)} posts</small>` : h.views ? `<small>${fmt(h.views)} views</small>` : ''}</a>`).join('')}</div>`;
@@ -422,7 +466,7 @@ function renderHashtags() {
     const fromApi = state.providers.tiktok.connected && state.sources.tiktokTrends?.updatedAt;
     html += fromApi ? `<div class="subhead">TikTok trending hashtags · Malaysia, 7 days</div>${tagList(official)}` : tagged('TikTok trending hashtags', official, 'hashtags');
   }
-  const topics = state.trends.topics || [];
+  const topics = tiktokToo ? state.trends.topics || [] : [];
   if (topics.length) html += tagged('TikTok One trending topics', topics, 'topics');
   if (creators.length) {
     html += `<div class="subhead">TikTok creators · ${esc(importLabel('creators'))}</div><div class="tags">${creators.slice(0, 20).map((c) =>
@@ -430,11 +474,18 @@ function renderHashtags() {
   }
   if (derived.length) {
     // Which videos were counted: YouTube's chart, TikTok pulls, … (the number on a chip is how many use the tag).
-    const from = [...new Set(derived.flatMap((h) => h.platforms || []))].map((p) => (p === 'tiktok' ? 'TikTok pulls' : PLATFORM_NAMES[p] || p));
-    html += `<div class="subhead">In current trending videos${from.length ? ` · ${esc(from.join(' + '))}` : ''}</div><div class="tags">${derived.slice(0, 30).map((h) =>
-      `<span class="htag" title="Used in ${h.videos} video${h.videos === 1 ? '' : 's'}${h.views ? ` · ${fmt(h.views)} views` : ''}${h.platforms?.length ? ` · ${esc(h.platforms.map((p) => PLATFORM_NAMES[p] || p).join(', '))}` : ''}">#${esc(h.name)}<small>${h.videos}</small></span>`).join('')}</div>`;
+    const from = (p === 'all' ? [...new Set(derived.flatMap((h) => h.platforms || []))] : [p]).map((x) => (x === 'tiktok' ? 'TikTok pulls' : PLATFORM_NAMES[x] || x));
+    html += `<div class="subhead">In current trending videos${from.length ? ` · ${esc(from.join(' + '))}` : ''}</div><div class="tags">${derived.slice(0, 30).map((h) => {
+      // With a platform chosen, the number is how many of that platform's videos use the tag.
+      const on = onPlatform(h, p);
+      return `<span class="htag" title="Used in ${on.videos} video${on.videos === 1 ? '' : 's'}${on.views ? ` · ${fmt(on.views)} views` : ''}${h.platforms?.length ? ` · ${esc(h.platforms.map((x) => PLATFORM_NAMES[x] || x).join(', '))}` : ''}">#${esc(h.name)}<small>${on.videos}</small></span>`;
+    }).join('')}</div>`;
   }
-  if (!state.providers.tiktok.connected) {
+  if (!html && p !== 'all') {
+    $('#hashtags').innerHTML = `<div class="empty">${esc(platformEmpty(p, 'hashtags'))}</div>`;
+    return;
+  }
+  if (tiktokToo && !state.providers.tiktok.connected) {
     html += `<div class="subhead">TikTok · free import from Creative Center</div><div class="cc-links">
       <button class="htag official" data-ttimport>📥 How to import TikTok trends</button>
       <a class="htag" target="_blank" rel="noopener" href="${CC_PAGES.hashtags}">Open Creative Center ↗</a></div>`;

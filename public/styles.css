@@ -102,6 +102,9 @@ h2 { font-size: 15px; margin: 0; letter-spacing: -.01em; }
 .seg button { background: none; border: 0; padding: 5px 11px; border-radius: 7px; cursor: pointer; color: var(--muted); font-weight: 500; }
 .seg button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
 .seg.small button { padding: 3px 9px; font-size: 12.5px; }
+/* Platform buttons in the side panels: may wrap; a platform with nothing to show is dimmed. */
+.seg.plat { flex-wrap: wrap; }
+.seg.plat button.none:not(.on) { opacity: .45; }
 select { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
 
 /* Video cards */
