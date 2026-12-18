@@ -1,6 +1,8 @@
 import express from 'express';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { Readable } from 'node:stream';
+import { promisify } from 'node:util';
+import zlib from 'node:zlib';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -282,31 +284,70 @@ function snapshot() {
 }
 
 // ── Live push (Server-Sent Events) ───────────────────────────────────
+// The stream only says "changed"; each tab then downloads /api/state, compressed and built once per change.
+// (The whole state is megabytes and was sent uncompressed to every tab about once a minute.)
 const clients = new Set();
+// Tabs opened before this change, which still expect the whole state on the stream (until they're reloaded).
+const legacyClients = new Set();
+let version = 1;
 let broadcastTimer;
 function broadcast() {
   clearTimeout(broadcastTimer);
   broadcastTimer = setTimeout(() => {
-    const msg = `event: state\ndata: ${JSON.stringify(snapshot())}\n\n`;
+    version += 1;
+    const msg = `event: changed\ndata: {"v":${version}}\n\n`;
     for (const res of clients) res.write(msg);
+    if (legacyClients.size) {
+      const full = `event: state\ndata: ${JSON.stringify(snapshot())}\n\n`;
+      for (const res of legacyClients) res.write(full);
+    }
   }, 200);
+}
+
+// /api/state, built once per change (and at least once a minute) and compressed once per encoding, however many tabs ask.
+const brotli = promisify(zlib.brotliCompress);
+const gzip = promisify(zlib.gzip);
+let built = null; // { version, at, body, enc: { br, gzip } (promises of Buffers) }
+function stateBody() {
+  if (!built || built.version !== version || Date.now() - built.at > 60_000) {
+    built = { version, at: Date.now(), body: Buffer.from(JSON.stringify(snapshot())), enc: {} };
+  }
+  return built;
+}
+function compressed(b, encoding) {
+  b.enc[encoding] ||= (encoding === 'br'
+    ? brotli(b.body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: b.body.length } })
+    : gzip(b.body, { level: 6 })
+  ).catch(() => null);
+  return b.enc[encoding];
 }
 
 // ── HTTP ─────────────────────────────────────────────────────────────
 const app = express();
 app.use(express.static(path.join(ROOT, 'public')));
 
-app.get('/api/state', (_req, res) => res.json(snapshot()));
+app.get('/api/state', async (req, res) => {
+  const b = stateBody();
+  const accepts = String(req.headers['accept-encoding'] || '');
+  const encoding = /\bbr\b/.test(accepts) ? 'br' : /\bgzip\b/.test(accepts) ? 'gzip' : null;
+  const packed = encoding && (await compressed(b, encoding));
+  res.set({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding', 'X-State-Version': String(b.version) });
+  if (packed) res.set('Content-Encoding', encoding);
+  res.end(packed || b.body);
+});
 
 app.get('/api/stream', (req, res) => {
   res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
   res.flushHeaders();
-  res.write(`event: state\ndata: ${JSON.stringify(snapshot())}\n\n`);
-  clients.add(res);
+  // Pages from before the "changed" notices don't ask for ?v=2: they still get the whole state.
+  const legacy = req.query.v !== '2';
+  const set = legacy ? legacyClients : clients;
+  res.write(legacy ? `event: state\ndata: ${JSON.stringify(snapshot())}\n\n` : `event: changed\ndata: {"v":${version}}\n\n`);
+  set.add(res);
   const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
   req.on('close', () => {
     clearInterval(ping);
-    clients.delete(res);
+    set.delete(res);
   });
 });
 

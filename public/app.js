@@ -658,17 +658,44 @@ function toast(msg) {
 }
 
 // ── Live connection ──────────────────────────────────────────────────
-function connect() {
-  const es = new EventSource('/api/stream');
-  const live = $('#live');
-  es.addEventListener('state', (e) => {
+// The stream only says "changed"; the page then downloads the (compressed) state.
+// A tab in the background waits until it's looked at again, so it downloads once, not every few minutes.
+const sync = { want: 0, have: 0, loading: false };
+async function loadState() {
+  if (sync.loading || document.hidden || sync.have >= sync.want) return;
+  sync.loading = true;
+  const target = sync.want;
+  try {
+    const res = await fetch('/api/state', { cache: 'no-store' });
+    if (!res.ok) throw new Error(res.status);
+    const next = await res.json();
     const prevVideos = state ? Object.values(state.videos).flat().length : null;
-    state = JSON.parse(e.data);
+    state = next;
+    sync.have = target;
     trackNewNews();
     const nowVideos = Object.values(state.videos).flat().length;
     // Not right after Remove / Restore, whose own message says what changed.
     if (prevVideos !== null && nowVideos && prevVideos !== nowVideos && !(Date.now() - removedAt < 5000)) toast(`🎬 Trending videos updated (${nowVideos})`);
     render();
+  } catch {
+    // Try again in 10 s (or with the next notice).
+    sync.loading = false;
+    setTimeout(loadState, 10_000);
+    return;
+  }
+  sync.loading = false;
+  // Another change came in while this one downloaded.
+  if (sync.have < sync.want) loadState();
+}
+document.addEventListener('visibilitychange', loadState);
+
+function connect() {
+  const es = new EventSource('/api/stream?v=2');
+  const live = $('#live');
+  es.addEventListener('changed', () => {
+    // Versions restart when the server does, so any notice means "fetch again".
+    sync.want += 1;
+    loadState();
   });
   es.onopen = () => { live.className = 'live'; live.querySelector('span').textContent = 'Live'; };
   es.onerror = () => { live.className = 'live off'; live.querySelector('span').textContent = 'Reconnecting…'; };

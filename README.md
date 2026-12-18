@@ -192,7 +192,7 @@ public/               Dashboard (vanilla JS, no build step)
 
 ### API
 
-- `GET /api/state`: current snapshot (videos, sounds, hashtags, news, source status).
-- `GET /api/stream`: Server-Sent Events. Emits `state` whenever anything changes.
+- `GET /api/state`: current snapshot (videos, sounds, hashtags, news, source status). Built once per change and sent compressed (brotli or gzip); at the most data it is about 2.5 MB, or about 190 KB compressed.
+- `GET /api/stream?v=2`: Server-Sent Events. Emits a small `changed` notice whenever anything changes; the page then downloads `/api/state`, and a tab in the background waits until it is looked at again. Without `?v=2` (pages opened before this change) it emits the whole `state` instead.
 - `POST /api/refresh/:source`: `news`, `searchTrends`, `youtube`, `tiktok`, `instagram`, `facebook`, `tiktokTrends` or `all`. Send `{"password": "..."}` as JSON when `REFRESH_PASSWORD` is set. On a public host (Render, or `NODE_ENV=production`) this is off until it is set.
 - `GET /api/media?url=`: relays TikTok/Instagram/Facebook CDN thumbnails and audio, which block hotlinking. Restricted to those CDN hosts only.
