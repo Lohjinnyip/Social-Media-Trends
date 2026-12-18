@@ -32,6 +32,17 @@
     return t;
   };
   const inSvg = (el) => !!el.closest('svg,canvas,select,option,[role="listbox"],[role="menu"]');
+  // A box's words as shown: its text, else the value of a text box in it (some menus show their choice in a
+  // read-only text box, which has no text of its own), else its title.
+  const boxText = (el) => {
+    const t = text(el).replace(/\s+/g, ' ').trim();
+    if (t) return t;
+    const fields = el.matches('input,textarea') ? [el] : [...el.querySelectorAll('input,textarea')];
+    const v = fields.map((f) => (f.value || '').trim()).filter(Boolean).join(' ');
+    return v || (el.getAttribute('title') || '').trim();
+  };
+  // Page HTML made short enough to send for fixing: no drawings, styles or long data.
+  const stripHtml = (html) => (html || '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/\s(optionslist|style|data-inspector|data-rc-id)="[^"]*"/g, '').replace(/\s+/g, ' ');
   // Category names compared without case, arrows or other symbols ("Travel▾" is "Travel").
   const norm = (v) => (v || '').toLowerCase().replace(/[^\p{L}\p{N}&]+/gu, ' ').trim();
   const sameName = (a, b) => !!norm(b) && (norm(a) === norm(b) || norm(a).startsWith(norm(b) + ' '));
@@ -247,33 +258,44 @@
     let audienceMenu = null;
     let audienceRow = null;
     const audience = (() => {
-      const head = [...document.querySelectorAll('body *')].find((el) => el.childElementCount === 0 && /^select an audience$/i.test(text(el)) && visible(el));
-      const clean = (el) => shortText(text(el)).replace(/[^\p{L}\p{N})]+$/u, '').slice(0, 60);
+      const all = [...document.querySelectorAll('body *')];
+      const head = all.find((el) => el.childElementCount === 0 && /^select an audience$/i.test(text(el)) && visible(el))
+        || all.find((el) => el.childElementCount <= 3 && /^select an audience\b/i.test(text(el)) && text(el).length < 60 && visible(el));
+      const clean = (el) => shortText(boxText(el)).replace(/[^\p{L}\p{N})]+$/u, '').slice(0, 60);
+      // Climb from the heading until a category box turns up, but not past the part of the page holding the lists.
+      let fallback = null;
       for (let box = head && head.parentElement; box && box !== document.body; box = box.parentElement) {
         const inRow = (el) => !el.contains(head) && !head.contains(el) && !inLists(el) && visible(el);
         // The outermost element that reads as just a category name, and is a box of its own (not the whole row).
-        const named = [...box.querySelectorAll('*')].filter((el) => el.textContent.length <= 60 && el.textContent.trim() && !inSvg(el) && inRow(el) && isCategory(clean(el)));
+        // Its name may be text, or the value of a read-only text box inside it.
+        const named = [...box.querySelectorAll('*')].filter((el) => el.textContent.length <= 60 && boxText(el) && !inSvg(el) && inRow(el) && isCategory(clean(el)));
         const width = box.getBoundingClientRect().width || 1;
         const outer = named.filter((el) => !named.some((o) => o !== el && o.contains(el)));
         const known = outer.find((el) => el.getBoundingClientRect().width < width * 0.6) || outer[0];
+        if (known) {
+          audienceRow = box;
+          audienceMenu = known;
+          return clean(known);
+        }
         // Else the first menu-like box that isn't for country, age, gender or language.
         const menus = [...box.querySelectorAll('[class*="select" i],[class*="cascader" i],[class*="dropdown" i],[role="combobox"]')]
-          .filter((el) => inRow(el) && shortText(text(el)) && !text(el).includes('\n'));
-        const other = menus.find((el) => !PLACES.test(text(el)) && !el.querySelector('[class*="tag" i]') && !/^(age|gender|language|all)$/i.test(clean(el)));
-        if (known || menus.length) {
-          audienceRow = box;
-          audienceMenu = known || other || null;
-          return audienceMenu ? clean(audienceMenu) : '';
-        }
+          .filter((el) => inRow(el) && shortText(boxText(el)) && !boxText(el).includes('\n'));
+        const other = menus.find((el) => !PLACES.test(boxText(el)) && !el.querySelector('[class*="tag" i]') && !/^(age|gender|language|all)$/i.test(clean(el)));
+        if (menus.length && !fallback) fallback = { box, menu: other || null };
+        if ([...found.cards, ...extra].some((c) => box.contains(c))) break;
       }
-      return '';
+      if (fallback) {
+        audienceRow = fallback.box;
+        audienceMenu = fallback.menu;
+      }
+      return audienceMenu ? clean(audienceMenu) : '';
     })();
 
     // The selected filters are printed on the page, e.g. "Malaysia" and "Last 7 days".
     const pageText = text(document.body).slice(0, 20000);
     const payload = {
       // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-      v: 12,
+      v: 13,
       filters,
       audience,
       pageUrl: location.href,
@@ -284,6 +306,14 @@
       cards,
       extraCards,
     };
+    // On a page with the audience row but no category box found: send that part of the page (kept with the
+    // last import in the backup), so the bookmark can be fixed without asking for details.
+    if (!audienceMenu && /select an audience/i.test(pageText)) {
+      let area = audienceRow || [...document.querySelectorAll('body *')].find((el) => /^select an audience/i.test(text(el)) && text(el).length < 60);
+      while (area && area.parentElement && area.parentElement !== document.body && area.outerHTML.length < 3000) area = area.parentElement;
+      const fields = area ? [...area.querySelectorAll('input,textarea')].map((f) => `${f.getAttribute('class') || ''}=${f.value}`).join(' | ') : '';
+      payload.audienceHtml = `${fields ? `fields: ${fields}\n` : ''}${stripHtml(area?.outerHTML || '(no "Select an audience" heading found)')}`.slice(0, 8000);
+    }
     return { payload, menu: audienceMenu, row: audienceRow };
   }
 
@@ -350,7 +380,7 @@
     };
     // Where to press to open the menu: what is under its name (the click handler can sit on an inner part, and a
     // press only reaches the element pressed and the ones around it), then its trigger. Never an icon or a "×".
-    const strip = (html) => (html || '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/\s(optionslist|style|data-inspector|data-rc-id)="[^"]*"/g, '').replace(/\s+/g, ' ');
+    const strip = stripHtml;
     const named = (el) => `${el.tagName.toLowerCase()}.${(el.getAttribute('class') || '').trim().split(/\s+/).slice(0, 3).join('.')}`;
     const CLOSE = '[class*="close" i],[class*="clear" i],[aria-label*="clear" i],[aria-label*="remove" i]';
     let lastTried = [];
