@@ -8,12 +8,17 @@
 // of the main gist, so days older than that are read from here. Days are never removed.
 
 const FILE = 'tiktok-import.json';
-const DESCRIPTION = 'Social Pulse: TikTok imports (backup kept by the dashboard)';
-const ARCHIVE = 'Social Pulse: TikTok imports archive · ';
+// `name` (BACKUP_NAME, e.g. "local") keeps a second server's gists apart from the first's under one GitHub
+// account: its titles read "Social Pulse (local): …", so neither finds, nor writes into, the other's.
+const titles = (name) => {
+  const who = name ? `Social Pulse (${name})` : 'Social Pulse';
+  return { DESCRIPTION: `${who}: TikTok imports (backup kept by the dashboard)`, ARCHIVE: `${who}: TikTok imports archive · ` };
+};
 const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.json$/;
 
-export function createGistBackup({ token, gistId, apiUrl } = {}) {
+export function createGistBackup({ token, gistId, apiUrl, name } = {}) {
   if (!token) return null;
+  const { DESCRIPTION, ARCHIVE } = titles(name);
   const API = apiUrl || 'https://api.github.com';
   let id = gistId || null;
   // Old versions never change, so each is fetched once.
