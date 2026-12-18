@@ -331,7 +331,24 @@ function videoCard(v, i) {
   </article>`;
 }
 
+/**
+ * What "Remove" takes off the dashboard: with a TikTok tag chosen, that tag's TikTok videos only
+ * (the tag doesn't apply to other platforms); otherwise every video in the chosen platform tab.
+ */
+function removable() {
+  const tag = ttTag();
+  const list = tag ? allVideos().filter((v) => v.platform === 'tiktok') : allVideos();
+  const where = tag ? `TikTok videos tagged "${tag}"` : ui.platform === 'all' ? 'videos (all platforms)' : `${PLATFORM_NAMES[ui.platform]} videos`;
+  return { list, where };
+}
+
 function renderVideos() {
+  const rm = removable();
+  $('#removeVideos').hidden = !rm.list.length;
+  $('#removeVideos').textContent = `🧹 Remove ${rm.list.length}`;
+  $('#removeVideos').title = `Take these ${rm.list.length} ${rm.where} off the dashboard. They stay saved in the backup. Needs the refresh password.`;
+  $('#restoreVideos').hidden = !state.removedVideos;
+  $('#restoreVideos').textContent = `↩ Restore ${state.removedVideos || ''}`;
   const tags = allTtTags();
   $('#ttTagSel').hidden = !tags.length;
   $('#ttTagSel').innerHTML = `<option value="">🏷 All TikTok tags</option>${tags.map((t) => `<option value="${esc(t)}">🏷 ${esc(t)}</option>`).join('')}`;
@@ -580,7 +597,8 @@ function connect() {
     state = JSON.parse(e.data);
     trackNewNews();
     const nowVideos = Object.values(state.videos).flat().length;
-    if (prevVideos !== null && nowVideos && prevVideos !== nowVideos) toast(`🎬 Trending videos updated (${nowVideos})`);
+    // Not right after Remove / Restore, whose own message says what changed.
+    if (prevVideos !== null && nowVideos && prevVideos !== nowVideos && !(Date.now() - removedAt < 5000)) toast(`🎬 Trending videos updated (${nowVideos})`);
     render();
   });
   es.onopen = () => { live.className = 'live'; live.querySelector('span').textContent = 'Live'; };
@@ -627,22 +645,32 @@ $('#jobSort').addEventListener('change', (e) => { ui.jobSort = e.target.value; s
 let searchTimer;
 $('#jobSearch').addEventListener('input', (e) => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { jobSearch = e.target.value; state && renderJobs(); }, 150); });
 
-async function triggerRefresh(source) {
-  const send = () => fetch(`/api/refresh/${source}`, {
+/**
+ * Posts to an action that needs the refresh password, asking for it when needed.
+ * `action` names the dialog's button. Returns the answer, null if the server can't be reached, or { cancelled: true }.
+ */
+async function postWithPassword(url, body = {}, action = 'Refresh') {
+  const send = () => fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password: refreshPassword }),
+    body: JSON.stringify({ ...body, password: refreshPassword }),
   }).then(async (res) => ({ status: res.status, ...(await res.json()) })).catch(() => null);
 
   let r = await send();
   while (r?.status === 401) {
     const error = refreshPassword ? r.error : '';
     refreshPassword = '';
-    const entered = await askPassword(error);
-    if (!entered) return;
+    const entered = await askPassword(error, action);
+    if (!entered) return { cancelled: true };
     refreshPassword = entered;
     r = await send();
   }
+  return r;
+}
+
+async function triggerRefresh(source) {
+  const r = await postWithPassword(`/api/refresh/${source}`);
+  if (r?.cancelled) return;
   if (!r) return toast('Could not reach server');
   if (r.error) return toast(r.error);
   if (r.started?.length) toast(`Refreshing ${r.started.map((s) => LABEL[s]).join(', ')}…`);
@@ -650,11 +678,12 @@ async function triggerRefresh(source) {
 }
 // Kept in memory only, so it is asked for once per page load.
 let refreshPassword = '';
-function askPassword(error) {
+function askPassword(error, action = 'Refresh') {
   const dlg = $('#pwDialog');
   if (dlg.open) return Promise.resolve('');
   const input = $('#pwInput');
   input.value = '';
+  $('#pwOk').textContent = action;
   $('#pwError').textContent = error;
   dlg.returnValue = '';
   dlg.showModal();
@@ -665,6 +694,29 @@ function askPassword(error) {
 $('#pwCancel').addEventListener('click', () => $('#pwDialog').close());
 
 $('#refreshAll').addEventListener('click', () => triggerRefresh('all'));
+
+// ── Removing videos from the dashboard (they stay in the saved JSON and the backup) ──
+let removedAt = 0;
+$('#removeVideos').addEventListener('click', async () => {
+  const { list, where } = removable();
+  if (!list.length) return;
+  if (!confirm(`Remove ${list.length} ${where} from the dashboard?\n\nThey stay saved in the backup (JSON). If a later pull brings the same video again, it shows again. "Restore" brings back everything you removed.`)) return;
+  removedAt = Date.now();
+  const r = await postWithPassword('/api/videos/hide', { ids: list.map((v) => v.id) }, 'Remove');
+  removedAt = Date.now();
+  if (r?.cancelled) return;
+  if (!r) return toast('Could not reach server');
+  toast(r.error || `Removed ${r.removed} video${r.removed === 1 ? '' : 's'} from the dashboard. Still saved in the backup.`);
+});
+$('#restoreVideos').addEventListener('click', async () => {
+  if (!confirm(`Show all ${state.removedVideos} removed videos on the dashboard again?`)) return;
+  removedAt = Date.now();
+  const r = await postWithPassword('/api/videos/unhide', {}, 'Restore');
+  removedAt = Date.now();
+  if (r?.cancelled) return;
+  if (!r) return toast('Could not reach server');
+  toast(r.error || 'Removed videos are back on the dashboard.');
+});
 
 // ── TikTok Creative Center import ────────────────────────────────────
 // The bookmark is built from public/tiktok-bookmarklet.js with this dashboard's address in it.

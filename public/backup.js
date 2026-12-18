@@ -94,10 +94,11 @@ function showList(type, pull = '') {
   const head = multi ? [...def.head, 'From'] : def.head;
   const row = (it) => (multi ? [...def.row(it), `<span class="note">${esc(names.get(it.pulledAt) || '')}${it.listRank ? ` #${it.listRank}` : ''}</span>`] : def.row(it));
   $('#tabs').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.type === type));
-  $('#meta').textContent = [`${list.items.length} ${def.label.toLowerCase()}`, multi && `stacked from ${pulls.length} pulls`, list.region, list.period && `last ${list.period} days`, list.importedAt && `imported ${when(list.importedAt)}`].filter(Boolean).join(' · ');
+  const removed = list.items.filter((it) => it.removed).length;
+  $('#meta').textContent = [`${list.items.length} ${def.label.toLowerCase()}`, removed && `${removed} removed from the dashboard (faded, still saved)`, multi && `stacked from ${pulls.length} pulls`, list.region, list.period && `last ${list.period} days`, list.importedAt && `imported ${when(list.importedAt)}`].filter(Boolean).join(' · ');
   const cls = (i) => (i === 0 ? 'rk' : def.numeric.includes(i) ? 'n' : type === 'videos' && i === 3 ? 'cap' : '');
   $('#table').innerHTML = `<table><thead><tr>${head.map((h, i) => `<th class="${def.numeric.includes(i) ? 'n' : ''}">${esc(h)}</th>`).join('')}</tr></thead><tbody>${
-    items.map((it, idx) => `<tr>${row({ ...it, rank: it.rank ?? idx + 1 }).map((c, i) => `<td class="${cls(i)}">${c ?? ''}</td>`).join('')}</tr>`).join('')
+    items.map((it, idx) => `<tr${it.removed ? ' class="removed" title="Removed from the dashboard. Still saved here."' : ''}>${row({ ...it, rank: it.rank ?? idx + 1 }).map((c, i) => `<td class="${cls(i)}">${c ?? ''}</td>`).join('')}</tr>`).join('')
   }</tbody></table>`;
 }
 

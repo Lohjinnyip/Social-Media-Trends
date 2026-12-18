@@ -15,7 +15,7 @@ import { fetchSearchTrends } from './providers/searchTrends.js';
 import { JOB_SOURCES, JOB_FETCHERS, jobSourceStatus, mergeJobs } from './providers/jobs.js';
 import { costSummary } from './cost.js';
 import { createGistBackup } from './providers/gistBackup.js';
-import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLikeVideos, IMPORT_TYPES, BOOKMARK_VERSION, myDay, tagOf, cleanTag, CATEGORIES } from './providers/tiktokImport.js';
+import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLikeVideos, isShown, IMPORT_TYPES, BOOKMARK_VERSION, myDay, tagOf, cleanTag, CATEGORIES } from './providers/tiktokImport.js';
 import { scoreVideo } from './providers/util.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -118,7 +118,8 @@ const videosOf = (name) => {
   return Array.isArray(p) ? p : Array.isArray(p?.videos) ? p.videos : [];
 };
 
-function aggregateSounds() {
+/** The sounds of the dashboard's videos (videos removed by hand don't count), plus the trend charts. */
+function aggregateSounds(videos) {
   // Licensed music is merged across platforms by title + artist; "original sounds"
   // (voiceovers, SFX, remixes) are unique per platform so they key by platform + id.
   const norm = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -126,7 +127,7 @@ function aggregateSounds() {
   const map = new Map();
   const byId = new Map(); // "platform:id" → key, so trend rows find their video-derived entry
 
-  for (const v of [...videosOf('tiktok'), ...importedVideos(), ...videosOf('instagram')]) {
+  for (const v of [...videos.tiktok, ...videos.instagram]) {
     const s = v.sound;
     if (!s?.title) continue;
     const key = keyFor(s, v.platform);
@@ -191,14 +192,25 @@ function importedVideos() {
   for (const v of imported('videos')) {
     if (have.has(v.id)) continue;
     const seen = byId.get(v.id);
-    if (seen) { if (v.tag && !seen.tags.includes(v.tag)) seen.tags.push(v.tag); continue; }
+    if (seen) {
+      if (v.tag && !seen.tags.includes(v.tag)) seen.tags.push(v.tag);
+      // Its newest pull, so a video removed by hand comes back when any tag pulls it again.
+      if (v.pulledAt > seen.pulledAt) seen.pulledAt = v.pulledAt;
+      continue;
+    }
     byId.set(v.id, scoreVideo({ ...v, stats: { ...v.stats }, tags: v.tag ? [v.tag] : [] }));
   }
   return [...byId.values()];
 }
 
+/** Every video the dashboard has, by platform, including ones removed from view by hand. */
+const everyVideo = () => ({ tiktok: [...videosOf('tiktok'), ...importedVideos()], instagram: videosOf('instagram'), facebook: videosOf('facebook'), youtube: videosOf('youtube') });
+
 function snapshot() {
-  const videos = { tiktok: [...videosOf('tiktok'), ...importedVideos()], instagram: videosOf('instagram'), facebook: videosOf('facebook'), youtube: videosOf('youtube') };
+  const all = everyVideo();
+  const hidden = imports.hidden();
+  const videos = Object.fromEntries(Object.entries(all).map(([p, list]) => [p, list.filter((v) => isShown(v, hidden))]));
+  const count = (o) => Object.values(o).reduce((n, list) => n + list.length, 0);
   return {
     serverTime: new Date().toISOString(),
     providers: {
@@ -218,6 +230,8 @@ function snapshot() {
     ),
     news: data.news.payload?.items || [],
     videos,
+    // Videos removed from the dashboard by hand that it still has (for the Restore button).
+    removedVideos: count(all) - count(videos),
     searchTrends: data.searchTrends.payload || [],
     jobs: mergeJobs(Object.keys(JOB_SOURCES).map((n) => (Array.isArray(data[`jobs_${n}`].payload) ? data[`jobs_${n}`].payload : []))),
     jobQueries: config.jobs.queries,
@@ -234,7 +248,7 @@ function snapshot() {
         return [t, { importedAt, region, period, count: items.length, pulls: pulls?.length || 1, tags }];
       })),
     },
-    sounds: aggregateSounds(),
+    sounds: aggregateSounds(videos),
     hashtags: aggregateHashtags(videos),
   };
 }
@@ -388,7 +402,9 @@ app.get('/api/import/backup', async (req, res) => {
     // Versions saved before topics existed hold the TikTok One list under hashtags.
     if (st.hashtags && !st.topics && /user-insight/i.test(st.hashtags.pageUrl || '')) [st.topics, st.hashtags] = [st.hashtags, undefined];
     return Object.fromEntries(IMPORT_TYPES.filter((t) => st?.[t]?.items?.length).map((t) => {
-      const { items, importedAt, region, period, pageUrl, pulls } = st[t];
+      const { importedAt, region, period, pageUrl, pulls } = st[t];
+      // Videos removed from the dashboard are still here, marked.
+      const items = t === 'videos' && st.hidden ? st[t].items.map((v) => (isShown(v, st.hidden) ? v : { ...v, removed: true })) : st[t].items;
       return [t, { items, importedAt, region, period, pageUrl, pulls: pulls || [] }];
     }));
   };
@@ -419,6 +435,24 @@ app.get('/api/import/backup', async (req, res) => {
   } catch (e) {
     res.json({ ...local, error: `Could not read the backup: ${e.message}` });
   }
+});
+
+// Take videos off the dashboard (the "Remove these" button). They stay in the saved lists and the backup.
+app.post('/api/videos/hide', express.json({ limit: '512kb' }), requireRefreshPassword, async (req, res) => {
+  const want = new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).filter((x) => typeof x === 'string').slice(0, 10_000));
+  // Only videos the dashboard really has.
+  const ids = [...new Set(Object.values(everyVideo()).flat().map((v) => v.id).filter((id) => want.has(id)))];
+  if (!ids.length) return res.status(404).json({ error: 'Those videos are no longer on the dashboard.' });
+  await imports.hide(ids);
+  console.log(`[videos] removed ${ids.length} from the dashboard`);
+  broadcast();
+  res.json({ removed: ids.length });
+});
+// Show every removed video again.
+app.post('/api/videos/unhide', express.json({ limit: '1kb' }), requireRefreshPassword, async (_req, res) => {
+  const restored = await imports.unhide();
+  broadcast();
+  res.json({ restored });
 });
 
 // Remove one imported list (hashtags, songs, creators or videos).

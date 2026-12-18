@@ -15,6 +15,14 @@ const MAX_CARDS = 200;
 const MAX_STACKED = 600;
 // A safety limit on a whole list (e.g. many hand-typed tags); past it the oldest pulls go first.
 const MAX_TOTAL = 6000;
+// Videos removed from the dashboard by hand stay removed this long (or until pulled again).
+const HIDE_MS = 30 * 864e5;
+const MAX_HIDDEN = 20000;
+/** True unless the video was removed from the dashboard and hasn't been pulled again since. */
+export const isShown = (v, hidden) => {
+  const at = hidden?.[v.id];
+  return !at || (!!v.pulledAt && v.pulledAt > at);
+};
 const KEEP_TAGGED_MS = 7 * 864e5;
 // TikTok One's interest categories (its "Select an audience" menu), used as tags so lists don't mix.
 export const CATEGORIES = [
@@ -551,6 +559,25 @@ export function createImportStore(file, backup = null) {
     async clear(type) {
       delete state[type];
       await persist();
+    },
+    /**
+     * Videos taken off the dashboard by hand: { [video id]: when }. They stay in the lists (and the backup);
+     * a later pull of the same video shows it again. Kept HIDE_DAYS, so the list can't grow without end.
+     */
+    hidden: () => state.hidden || {},
+    async hide(ids) {
+      const at = new Date().toISOString();
+      const fresh = Object.entries(state.hidden || {}).filter(([id, t]) => Date.now() - Date.parse(t) < HIDE_MS && !ids.includes(id));
+      state.hidden = Object.fromEntries([...fresh, ...ids.map((id) => [id, at])].slice(-MAX_HIDDEN));
+      await persist();
+      return at;
+    },
+    /** Shows every removed video again. */
+    async unhide() {
+      const n = Object.keys(state.hidden || {}).length;
+      delete state.hidden;
+      await persist();
+      return n;
     },
   };
 }

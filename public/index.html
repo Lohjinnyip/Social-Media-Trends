@@ -53,6 +53,8 @@
               <option value="likes">Most likes</option>
               <option value="newest">Newest</option>
             </select>
+            <button class="btn" id="removeVideos" hidden>🧹 Remove</button>
+            <button class="btn" id="restoreVideos" hidden title="Show every video removed by hand again">↩ Restore</button>
           </div>
         </div>
         <div id="videos" class="video-grid"></div>
@@ -135,7 +137,7 @@
       <p id="pwError" role="alert"></p>
       <div class="pw-actions">
         <button type="button" id="pwCancel" class="btn">Cancel</button>
-        <button value="ok" class="btn">Refresh</button>
+        <button value="ok" class="btn" id="pwOk">Refresh</button>
       </div>
     </form>
   </dialog>
