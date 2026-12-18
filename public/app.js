@@ -902,7 +902,60 @@ function askPassword(error, action = 'Refresh') {
 }
 $('#pwCancel').addEventListener('click', () => $('#pwDialog').close());
 
-$('#refreshAll').addEventListener('click', () => triggerRefresh('all'));
+// ── Pull all: TikTok, Instagram, Facebook, YouTube (and news), each with a tick box ──
+// TikTok One needs your own TikTok login, so the server can't pull it: this opens it, and the bookmark
+// there pulls every category you choose. The others are pulled by the server, when connected.
+const PULL_ROWS = [
+  { key: 'tiktok', name: 'TikTok' },
+  { key: 'instagram', name: 'Instagram' },
+  { key: 'facebook', name: 'Facebook' },
+  { key: 'youtube', name: 'YouTube' },
+  { key: 'news', name: 'News & Google Trends' },
+];
+const pullOn = (key) => key === 'tiktok' || key === 'news' || !!state.providers[key]?.connected;
+function pullNote(key) {
+  const p = state.providers[key];
+  if (key === 'tiktok') {
+    return `Opens TikTok One in a new tab. Click <b>📥 Send to Social Pulse</b> there: it pulls each category you pulled before, one after another.
+      Also once a day, one click each: <a href="${esc(CC_PAGES.hashtags)}" target="_blank" rel="noopener">Creative Center hashtags ↗</a> · <a href="${esc(CC_PAGES.music)}" target="_blank" rel="noopener">Music library ↗</a> (weekly).${p?.connected ? ' TikTok videos also come through Apify (paid).' : ''}`;
+  }
+  if (key === 'news') return 'Malaysian news and Google Trends, pulled by the server (free).';
+  if (key === 'youtube') return p?.connected ? "Malaysia's trending chart and music, pulled by the server (free)." : esc(p?.hint || 'Not connected.');
+  return p?.connected ? `Trending ${LABEL[key]} videos, pulled by the server (${esc(p.via)}).` : `<b>Not connected.</b> ${esc(p?.hint || '')} It's a paid service (Apify), so it's off until you set it up.`;
+}
+$('#refreshAll').addEventListener('click', () => {
+  const picks = ui.pull || {};
+  $('#pullList').innerHTML = PULL_ROWS.map(({ key, name }) => {
+    const on = pullOn(key);
+    const checked = on && picks[key] !== false;
+    const d = state.sources[key];
+    const when = key === 'tiktok' ? state.trends?.imports?.topics?.importedAt : d?.updatedAt;
+    return `<label class="pull-row${on ? '' : ' off'}"><input type="checkbox" value="${key}"${checked ? ' checked' : ''}${on ? '' : ' disabled'}>
+      <span><b>${name}</b>${when ? ` <small class="muted">· last ${esc(ago(when))}</small>` : ''}<br><small class="muted">${pullNote(key)}</small></span></label>`;
+  }).join('');
+  $('#pullDialog').showModal();
+});
+$('#pullClose').addEventListener('click', () => $('#pullDialog').close());
+$('#pullGo').addEventListener('click', async () => {
+  const chosen = new Set([...document.querySelectorAll('#pullList input:checked')].map((i) => i.value));
+  ui.pull = Object.fromEntries(PULL_ROWS.filter((r) => pullOn(r.key)).map((r) => [r.key, chosen.has(r.key)]));
+  saveUi();
+  if (!chosen.size) return toast('Nothing ticked.');
+  // Opened first, while the click still counts (browsers block tabs opened later).
+  if (chosen.has('tiktok')) window.open(CC_PAGES.insight, '_blank', 'noopener');
+  $('#pullDialog').close();
+  const server = [...chosen].flatMap((k) => (k === 'news' ? ['news', 'searchTrends'] : k === 'tiktok' ? (state.providers.tiktok?.connected ? ['tiktok', 'tiktokTrends'] : []) : [k]));
+  const started = [];
+  for (const s of server) {
+    const r = await postWithPassword(`/api/refresh/${s}`);
+    if (r?.cancelled) return;
+    if (!r) return toast('Could not reach server');
+    if (r.error) return toast(r.error);
+    started.push(...(r.started || []));
+  }
+  const names = [...new Set(started.map((s) => LABEL[s]))];
+  toast([names.length && `Pulling ${names.join(', ')}…`, chosen.has('tiktok') && 'TikTok One opened: click the bookmark there'].filter(Boolean).join(' · ') || 'Already up to date.');
+});
 
 // ── Removing videos from the dashboard (they stay in the saved JSON and the backup) ──
 let removedAt = 0;

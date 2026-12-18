@@ -3,6 +3,8 @@
 //
 // It runs only when you click it, on the page you are looking at, and reads the
 // list that is already on screen. It does not log in or call TikTok's servers.
+// On TikTok One (the page with "Select an audience") it can also pull several categories in a row:
+// it switches that menu as you would by hand and reads each list (see pullAll below).
 // It sends the raw cards to the dashboard, which parses them (server/providers/tiktokImport.js),
 // so parsing can be fixed without reinstalling the bookmark.
 (() => {
@@ -15,13 +17,10 @@
     return;
   }
 
-  // The dashboard tab opens straight away (it says "Reading the TikTok page…") and gets the list
-  // when it's ready, so the click feels instant even on a big page.
-  const win = window.open(`${ORIGIN}/import.html#reading`, '_blank');
-
-  // Reading an element's text or size makes the browser measure the page, so each is read once.
-  const seenVisible = new Map();
-  const seenText = new Map();
+  // Reading an element's text or size makes the browser measure the page, so each is read once per reading
+  // (a fresh reading each time, since "pull all" changes the page between readings).
+  let seenVisible = new Map();
+  let seenText = new Map();
   const visible = (el) => {
     let v = seenVisible.get(el);
     if (v === undefined) seenVisible.set(el, (v = !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)));
@@ -31,10 +30,6 @@
     let t = seenText.get(el);
     if (t === undefined) seenText.set(el, (t = (el.innerText || '').trim()));
     return t;
-  };
-  const fail = (msg) => {
-    try { win?.close(); } catch {}
-    alert(msg);
   };
   const inSvg = (el) => !!el.closest('svg,canvas,select,option,[role="listbox"],[role="menu"]');
 
@@ -68,208 +63,377 @@
     return merged.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
   }
 
-  const leaves = [...document.body.querySelectorAll('*')].filter((el) => el.childElementCount === 0 && !inSvg(el) && visible(el));
+  // One reading of the page: its list (and the cards beside it), the chosen filters and the audience menu.
+  function readPage() {
+    seenVisible = new Map();
+    seenText = new Map();
+    const leaves = [...document.body.querySelectorAll('*')].filter((el) => el.childElementCount === 0 && !inSvg(el) && visible(el));
 
-  // Strategy 1: rank numbers 1, 2, 3 … in page order (longest consecutive run).
-  function byRank() {
-    const nums = leaves.map((el) => ({ el, n: /^\d{1,3}$/.test(text(el)) ? Number(text(el)) : 0 })).filter((x) => x.n > 0);
-    let best = [];
-    for (let i = 0; i < nums.length; i++) {
-      if (nums[i].n > 5) continue;
-      const run = [nums[i]];
-      for (let j = i + 1; j < nums.length && run.length < MAX_CARDS; j++) if (nums[j].n === run[run.length - 1].n + 1) run.push(nums[j]);
-      if (run.length > best.length) best = run;
+    // Strategy 1: rank numbers 1, 2, 3 … in page order (longest consecutive run).
+    function byRank() {
+      const nums = leaves.map((el) => ({ el, n: /^\d{1,3}$/.test(text(el)) ? Number(text(el)) : 0 })).filter((x) => x.n > 0);
+      let best = [];
+      for (let i = 0; i < nums.length; i++) {
+        if (nums[i].n > 5) continue;
+        const run = [nums[i]];
+        for (let j = i + 1; j < nums.length && run.length < MAX_CARDS; j++) if (nums[j].n === run[run.length - 1].n + 1) run.push(nums[j]);
+        if (run.length > best.length) best = run;
+      }
+      if (best.length < 3) return { cards: [], ranks: new Map() };
+      const cards = cardsFrom(best.map((x) => x.el));
+      const ranks = new Map();
+      for (const c of cards) {
+        const hit = best.find((x) => c.contains(x.el));
+        if (hit) ranks.set(c, hit.n);
+      }
+      return { cards, ranks };
     }
-    if (best.length < 3) return { cards: [], ranks: new Map() };
-    const cards = cardsFrom(best.map((x) => x.el));
-    const ranks = new Map();
-    for (const c of cards) {
-      const hit = best.find((x) => c.contains(x.el));
-      if (hit) ranks.set(c, hit.n);
+
+    // Strategy 2: hashtag labels such as "# viralmalaysia".
+    function byHashtag() {
+      // textContent is cheap (no measuring), so it rules most elements out before innerText is read.
+      const tagLike = /^#\s?[^\s#]{1,100}$/u;
+      const all = [...document.body.querySelectorAll('*')].filter((el) => el.childElementCount <= 3 && el.textContent.length <= 120
+        && tagLike.test(el.textContent.trim()) && !inSvg(el) && tagLike.test(text(el)) && visible(el));
+      const deepest = all.filter((el) => !all.some((o) => o !== el && el.contains(o)));
+      return { cards: cardsFrom(deepest), ranks: new Map() };
     }
-    return { cards, ranks };
-  }
 
-  // Strategy 2: hashtag labels such as "# viralmalaysia".
-  function byHashtag() {
-    // textContent is cheap (no measuring), so it rules most elements out before innerText is read.
-    const tagLike = /^#\s?[^\s#]{1,100}$/u;
-    const all = [...document.body.querySelectorAll('*')].filter((el) => el.childElementCount <= 3 && el.textContent.length <= 120
-      && tagLike.test(el.textContent.trim()) && !inSvg(el) && tagLike.test(text(el)) && visible(el));
-    const deepest = all.filter((el) => !all.some((o) => o !== el && el.contains(o)));
-    return { cards: cardsFrom(deepest), ranks: new Map() };
-  }
-
-  // Strategy 3: the biggest group of same-styled blocks that each hold several lines.
-  // `exclude`: skip blocks inside or around these (the main list). `needImage`: only blocks with a picture.
-  function byRepeat({ exclude = [], needImage = false } = {}) {
-    const groups = new Map();
-    for (const el of document.body.querySelectorAll('div,li,a,article,section,tr')) {
-      if (typeof el.className !== 'string' || !el.className.trim() || !visible(el)) continue;
-      if (needImage && !el.querySelector('img,video')) continue;
-      // No text at all, or far more than a card holds: skip without measuring.
-      const raw = el.textContent;
-      if (!raw.trim() || raw.length > 6000) continue;
-      if (exclude.some((x) => x.contains(el) || el.contains(x))) continue;
-      const lines = text(el).split('\n').filter((l) => l.trim()).length;
-      if (lines < 2 || lines > 40) continue;
-      const k = `${el.tagName}.${el.className}`;
-      const g = groups.get(k) || { els: [], lines: 0 };
-      g.els.push(el);
-      g.lines += lines;
-      groups.set(k, g);
+    // Strategy 3: the biggest group of same-styled blocks that each hold several lines.
+    // `exclude`: skip blocks inside or around these (the main list). `needImage`: only blocks with a picture.
+    function byRepeat({ exclude = [], needImage = false } = {}) {
+      const groups = new Map();
+      for (const el of document.body.querySelectorAll('div,li,a,article,section,tr')) {
+        if (typeof el.className !== 'string' || !el.className.trim() || !visible(el)) continue;
+        if (needImage && !el.querySelector('img,video')) continue;
+        // No text at all, or far more than a card holds: skip without measuring.
+        const raw = el.textContent;
+        if (!raw.trim() || raw.length > 6000) continue;
+        if (exclude.some((x) => x.contains(el) || el.contains(x))) continue;
+        const lines = text(el).split('\n').filter((l) => l.trim()).length;
+        if (lines < 2 || lines > 40) continue;
+        const k = `${el.tagName}.${el.className}`;
+        const g = groups.get(k) || { els: [], lines: 0 };
+        g.els.push(el);
+        g.lines += lines;
+        groups.set(k, g);
+      }
+      let best = { els: [], score: 0 };
+      for (const g of groups.values()) {
+        const els = g.els.filter((el) => !g.els.some((o) => o !== el && o.contains(el)));
+        if (els.length < 4) continue;
+        const score = els.length * Math.min(g.lines / g.els.length, 10);
+        if (score > best.score) best = { els, score };
+      }
+      return { cards: best.els, ranks: new Map() };
     }
-    let best = { els: [], score: 0 };
-    for (const g of groups.values()) {
-      const els = g.els.filter((el) => !g.els.some((o) => o !== el && o.contains(el)));
-      if (els.length < 4) continue;
-      const score = els.length * Math.min(g.lines / g.els.length, 10);
-      if (score > best.score) best = { els, score };
+
+    const isHashtagPage = /hashtag/i.test(location.pathname);
+    const tries = isHashtagPage ? [byHashtag, byRank, byRepeat] : [byRank, byHashtag, byRepeat];
+    let found = { cards: [], ranks: new Map() };
+    for (const t of tries) {
+      const r = t();
+      if (r.cards.length >= Math.max(5, found.cards.length + 1)) { found = r; break; }
+      if (r.cards.length > found.cards.length) found = r;
     }
-    return { cards: best.els, ranks: new Map() };
-  }
 
-  const isHashtagPage = /hashtag/i.test(location.pathname);
-  const tries = isHashtagPage ? [byHashtag, byRank, byRepeat] : [byRank, byHashtag, byRepeat];
-  let found = { cards: [], ranks: new Map() };
-  for (const t of tries) {
-    const r = t();
-    if (r.cards.length >= Math.max(5, found.cards.length + 1)) { found = r; break; }
-    if (r.cards.length > found.cards.length) found = r;
-  }
+    if (!found.cards.length) {
+      return { error: 'Could not find a trend list on this page. Make sure the list is showing (scroll down to it), then click the bookmark again.' };
+    }
 
-  if (!found.cards.length) {
-    fail('Could not find a trend list on this page. Make sure the list is showing (scroll down to it), then click the bookmark again.');
-    return;
-  }
+    // A second list beside the main one, e.g. TikTok One's video cards next to its keyword list.
+    const extra = byRepeat({ exclude: found.cards, needImage: true }).cards.slice(0, 60);
 
-  // A second list beside the main one, e.g. TikTok One's video cards next to its keyword list.
-  const extra = byRepeat({ exclude: found.cards, needImage: true }).cards.slice(0, 60);
-
-  // The data the page already loaded for a card but doesn't print, e.g. the video's ID or its
-  // sound. Read from the page's React props: the card's component and a few of its parents.
-  const LONG_ID = /^\d{15,20}$/;
-  // `withKeys`: also list the prop names (for the first few cards only), to help fix parsing.
-  function dataOf(card, withKeys) {
-    const out = { ids: [], music: [], links: [], user: '', keys: [] };
-    const fiberKey = Object.keys(card).find((k) => k.startsWith('__reactFiber$'));
-    let fiber = fiberKey && card[fiberKey];
-    for (let level = 0; fiber && level < 8; level++, fiber = fiber.return) {
-      const props = fiber.memoizedProps;
-      if (!props || typeof props !== 'object') continue;
-      const found = { ids: [], music: [], links: [], user: '' };
-      const seen = new Set();
-      // `other`: inside a sound or creator object, whose title/desc isn't the video's caption.
-      const visit = (o, depth, other) => {
-        if (!o || typeof o !== 'object' || seen.has(o) || depth > 4 || seen.size > 2000 || o.$$typeof || o.nodeType || o === window) return;
-        seen.add(o);
-        for (const k of Object.keys(o).slice(0, 80)) {
-          let v;
-          try { v = o[k]; } catch { continue; }
-          // The whole caption, paragraphs included (the card prints it in several lines).
-          if (!other && typeof v === 'string' && /^(title|desc|description|caption|content|text|video_?(desc|title|caption)|item_?(desc|title))$/i.test(k) && v.trim().length > (found.caption || '').length) found.caption = v.trim();
-          // Video-named fields first; a bare "id" could be the creator's.
-          if ((typeof v === 'string' || typeof v === 'number') && /^(item_?id|video_?id|aweme_?id|vid|id)$/i.test(k) && LONG_ID.test(String(v))) found.ids[/^(id|vid)$/i.test(k) ? 'push' : 'unshift'](String(v));
-          // The video file itself (TikTok One's "videoLink"), so the dashboard can play it without TikTok's embed.
-          else if (typeof v === 'string' && !found.video && /^(video_?link|video_?url|play_?addr|play_?url)$/i.test(k) && /^https:\/\/[^/]+\.(tiktokcdn(-us|-eu)?\.com|tiktokv\.com|byteoversea\.com)\//.test(v)) found.video = v;
-          // Links into tiktok.com (the video, the creator) and the creator's name.
-          else if (typeof v === 'string' && /(link|url)$/i.test(k) && /^https:\/\/(www\.)?tiktok\.com\/@/.test(v)) found.links.push(v);
-          else if (typeof v === 'string' && !found.user && /^(user_?name|unique_?id|nickname|author_?name)$/i.test(k) && v.length <= 60) found.user = v;
-          else if (v && typeof v === 'object') {
-            if (/music|sound|song|audio/i.test(k) && !Array.isArray(v)) {
-              const title = v.title || v.music_name || v.musicName || v.song_name || v.name;
-              const author = v.author || v.authorName || v.author_name || v.artist || v.owner_nickname || '';
-              if (typeof title === 'string') found.music.push({ title, author: typeof author === 'string' ? author : '', id: String(v.id || v.music_id || v.musicId || v.id_str || ''), original: !!(v.original || v.is_original || v.isOriginal) });
+    // The data the page already loaded for a card but doesn't print, e.g. the video's ID or its
+    // sound. Read from the page's React props: the card's component and a few of its parents.
+    const LONG_ID = /^\d{15,20}$/;
+    // `withKeys`: also list the prop names (for the first few cards only), to help fix parsing.
+    function dataOf(card, withKeys) {
+      const out = { ids: [], music: [], links: [], user: '', keys: [] };
+      const fiberKey = Object.keys(card).find((k) => k.startsWith('__reactFiber$'));
+      let fiber = fiberKey && card[fiberKey];
+      for (let level = 0; fiber && level < 8; level++, fiber = fiber.return) {
+        const props = fiber.memoizedProps;
+        if (!props || typeof props !== 'object') continue;
+        const found = { ids: [], music: [], links: [], user: '' };
+        const seen = new Set();
+        // `other`: inside a sound or creator object, whose title/desc isn't the video's caption.
+        const visit = (o, depth, other) => {
+          if (!o || typeof o !== 'object' || seen.has(o) || depth > 4 || seen.size > 2000 || o.$$typeof || o.nodeType || o === window) return;
+          seen.add(o);
+          for (const k of Object.keys(o).slice(0, 80)) {
+            let v;
+            try { v = o[k]; } catch { continue; }
+            // The whole caption, paragraphs included (the card prints it in several lines).
+            if (!other && typeof v === 'string' && /^(title|desc|description|caption|content|text|video_?(desc|title|caption)|item_?(desc|title))$/i.test(k) && v.trim().length > (found.caption || '').length) found.caption = v.trim();
+            // Video-named fields first; a bare "id" could be the creator's.
+            if ((typeof v === 'string' || typeof v === 'number') && /^(item_?id|video_?id|aweme_?id|vid|id)$/i.test(k) && LONG_ID.test(String(v))) found.ids[/^(id|vid)$/i.test(k) ? 'push' : 'unshift'](String(v));
+            // The video file itself (TikTok One's "videoLink"), so the dashboard can play it without TikTok's embed.
+            else if (typeof v === 'string' && !found.video && /^(video_?link|video_?url|play_?addr|play_?url)$/i.test(k) && /^https:\/\/[^/]+\.(tiktokcdn(-us|-eu)?\.com|tiktokv\.com|byteoversea\.com)\//.test(v)) found.video = v;
+            // Links into tiktok.com (the video, the creator) and the creator's name.
+            else if (typeof v === 'string' && /(link|url)$/i.test(k) && /^https:\/\/(www\.)?tiktok\.com\/@/.test(v)) found.links.push(v);
+            else if (typeof v === 'string' && !found.user && /^(user_?name|unique_?id|nickname|author_?name)$/i.test(k) && v.length <= 60) found.user = v;
+            else if (v && typeof v === 'object') {
+              if (/music|sound|song|audio/i.test(k) && !Array.isArray(v)) {
+                const title = v.title || v.music_name || v.musicName || v.song_name || v.name;
+                const author = v.author || v.authorName || v.author_name || v.artist || v.owner_nickname || '';
+                if (typeof title === 'string') found.music.push({ title, author: typeof author === 'string' ? author : '', id: String(v.id || v.music_id || v.musicId || v.id_str || ''), original: !!(v.original || v.is_original || v.isOriginal) });
+              }
+              visit(v, depth + 1, other || /music|sound|song|audio|author|user|creator|owner|account|profile/i.test(k));
             }
-            visit(v, depth + 1, other || /music|sound|song|audio|author|user|creator|owner|account|profile/i.test(k));
+          }
+        };
+        visit(props, 0, false);
+        if (withKeys && level < 4) {
+          for (const k of Object.keys(props).slice(0, 15)) {
+            out.keys.push(`${level}:${k}`);
+            const v = props[k];
+            // For name/link fields, the start of the value too, e.g. "1:data.userLink=https://www.tiktok.com/@…".
+            if (v && typeof v === 'object' && !Array.isArray(v) && !v.$$typeof && !v.nodeType) {
+              out.keys.push(...Object.keys(v).slice(0, 25).map((s) => `${level}:${k}.${s}${typeof v[s] === 'string' && /link|url|name/i.test(s) ? '=' + v[s].slice(0, 50) : ''}`));
+            }
           }
         }
-      };
-      visit(props, 0, false);
-      if (withKeys && level < 4) {
-        for (const k of Object.keys(props).slice(0, 15)) {
-          out.keys.push(`${level}:${k}`);
-          const v = props[k];
-          // For name/link fields, the start of the value too, e.g. "1:data.userLink=https://www.tiktok.com/@…".
-          if (v && typeof v === 'object' && !Array.isArray(v) && !v.$$typeof && !v.nodeType) {
-            out.keys.push(...Object.keys(v).slice(0, 25).map((s) => `${level}:${k}.${s}${typeof v[s] === 'string' && /link|url|name/i.test(s) ? '=' + v[s].slice(0, 50) : ''}`));
-          }
+        // Many IDs means this is the whole list's component, not this card's: stop here.
+        if (new Set(found.ids).size > 3) break;
+        if (found.ids.length || found.music.length) {
+          out.ids = [...new Set(found.ids)].slice(0, 3);
+          out.music = found.music.slice(0, 2);
+          out.links = [...new Set(found.links)].slice(0, 4);
+          out.user = found.user;
+          out.video = found.video || '';
+          out.caption = (found.caption || '').slice(0, 2200);
+          break;
         }
       }
-      // Many IDs means this is the whole list's component, not this card's: stop here.
-      if (new Set(found.ids).size > 3) break;
-      if (found.ids.length || found.music.length) {
-        out.ids = [...new Set(found.ids)].slice(0, 3);
-        out.music = found.music.slice(0, 2);
-        out.links = [...new Set(found.links)].slice(0, 4);
-        out.user = found.user;
-        out.video = found.video || '';
-        out.caption = (found.caption || '').slice(0, 2200);
-        break;
-      }
+      return out;
     }
-    return out;
+
+    const abs = (u) => { try { return new URL(u, location.href).href; } catch { return null; } };
+    const toCard = (c, i) => ({
+      meta: dataOf(c, i < 3),
+      rank: found.ranks.get(c) || null,
+      lines: text(c).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 40).map((l) => l.slice(0, 2200)),
+      links: [...new Set([...c.querySelectorAll('a[href]'), ...(c.matches('a[href]') ? [c] : [])].map((a) => abs(a.getAttribute('href'))).filter((u) => u && /^https?:/.test(u)))].slice(0, 8),
+      images: [...new Set([...c.querySelectorAll('img[src],video[poster]')].map((m) => abs(m.getAttribute('src') || m.getAttribute('poster'))).filter((u) => u && /^https?:/.test(u)))].slice(0, 4),
+      frames: [...c.querySelectorAll('iframe[src]')].map((f) => abs(f.getAttribute('src'))).filter(Boolean).slice(0, 2),
+    });
+    const cards = found.cards.slice(0, MAX_CARDS).map(toCard);
+    const extraCards = extra.map(toCard);
+
+    // What is picked on the page outside the lists: a typed search word, chosen menu values, selected tabs
+    // or chips (e.g. "Anime" or "Travel"). The dashboard uses the ones that differ between pulls as labels.
+    const inLists = (el) => [...found.cards, ...extra].some((c) => c.contains(el) || el.contains(c));
+    const shortText = (s) => (s || '').replace(/\s+/g, ' ').trim();
+    const typed = [...document.querySelectorAll('input:not([type]),input[type="search"],input[type="text"]')]
+      .filter((el) => visible(el) && !inLists(el)).map((el) => shortText(el.value));
+    const picked = [...document.querySelectorAll('[aria-selected="true"],[aria-checked="true"],[aria-pressed="true"],[class*="selection-item"],[class*="selected"],[class*="active"],[class*="checked"]')]
+      .filter((el) => visible(el) && !inLists(el) && !el.closest('nav,header')).map((el) => shortText(text(el)));
+    const filters = [...new Set([...typed, ...picked].filter((s) => s && s.length <= 40))].slice(0, 16);
+    // TikTok One's "Select an audience" row: its first menu is the interest category (e.g. "News & Entertainment"),
+    // which the dashboard uses as the pull's tag.
+    let audienceMenu = null;
+    const audience = (() => {
+      const head = [...document.querySelectorAll('body *')].find((el) => el.childElementCount === 0 && /^select an audience$/i.test(text(el)) && visible(el));
+      for (let box = head && head.parentElement; box && box !== document.body; box = box.parentElement) {
+        const menus = [...box.querySelectorAll('[class*="select" i],[role="combobox"]')].filter((el) => visible(el) && !inLists(el) && !el.contains(head) && shortText(text(el)) && !text(el).includes('\n'));
+        if (menus.length) { audienceMenu = menus[0]; return shortText(text(menus[0])).replace(/[^\p{L}\p{N})]+$/u, '').slice(0, 60); }
+      }
+      return '';
+    })();
+
+    // The selected filters are printed on the page, e.g. "Malaysia" and "Last 7 days".
+    const pageText = text(document.body).slice(0, 20000);
+    const payload = {
+      // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
+      v: 10,
+      filters,
+      audience,
+      pageUrl: location.href,
+      pageTitle: document.title,
+      capturedAt: new Date().toISOString(),
+      region: (pageText.match(/\b(Malaysia|Singapore|Indonesia|Thailand|Philippines|Vietnam|Brunei|United States|United Kingdom|Australia|Japan|Korea)\b/) || [])[1] || null,
+      period: (pageText.match(/\b(?:Last|Past)\s+(\d{1,3})\s+days?\b/i) || [])[1] || null,
+      cards,
+      extraCards,
+    };
+    return { payload, menu: audienceMenu };
   }
 
-  const abs = (u) => { try { return new URL(u, location.href).href; } catch { return null; } };
-  const toCard = (c, i) => ({
-    meta: dataOf(c, i < 3),
-    rank: found.ranks.get(c) || null,
-    lines: text(c).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 40).map((l) => l.slice(0, 2200)),
-    links: [...new Set([...c.querySelectorAll('a[href]'), ...(c.matches('a[href]') ? [c] : [])].map((a) => abs(a.getAttribute('href'))).filter((u) => u && /^https?:/.test(u)))].slice(0, 8),
-    images: [...new Set([...c.querySelectorAll('img[src],video[poster]')].map((m) => abs(m.getAttribute('src') || m.getAttribute('poster'))).filter((u) => u && /^https?:/.test(u)))].slice(0, 4),
-    frames: [...c.querySelectorAll('iframe[src]')].map((f) => abs(f.getAttribute('src'))).filter(Boolean).slice(0, 2),
-  });
-  const cards = found.cards.slice(0, MAX_CARDS).map(toCard);
-  const extraCards = extra.map(toCard);
+  const first = readPage();
+  if (first.error) return alert(first.error);
+  if (first.menu && window.__socialPulsePulling) return alert('Already pulling your categories. Wait for it to finish, or close the Social Pulse window to stop it.');
+  if (first.menu) return pullAll(first);
+  sendOne(first.payload);
 
-  // What is picked on the page outside the lists: a typed search word, chosen menu values, selected tabs
-  // or chips (e.g. "Anime" or "Travel"). The dashboard uses the ones that differ between pulls as labels.
-  const inLists = (el) => [...found.cards, ...extra].some((c) => c.contains(el) || el.contains(c));
-  const shortText = (s) => (s || '').replace(/\s+/g, ' ').trim();
-  const typed = [...document.querySelectorAll('input:not([type]),input[type="search"],input[type="text"]')]
-    .filter((el) => visible(el) && !inLists(el)).map((el) => shortText(el.value));
-  const picked = [...document.querySelectorAll('[aria-selected="true"],[aria-checked="true"],[aria-pressed="true"],[class*="selection-item"],[class*="selected"],[class*="active"],[class*="checked"]')]
-    .filter((el) => visible(el) && !inLists(el) && !el.closest('nav,header')).map((el) => shortText(text(el)));
-  const filters = [...new Set([...typed, ...picked].filter((s) => s && s.length <= 40))].slice(0, 16);
-  // TikTok One's "Select an audience" row: its first menu is the interest category (e.g. "News & Entertainment"),
-  // which the dashboard uses as the pull's tag.
-  const audience = (() => {
-    const head = [...document.querySelectorAll('body *')].find((el) => el.childElementCount === 0 && /^select an audience$/i.test(text(el)) && visible(el));
-    for (let box = head && head.parentElement; box && box !== document.body; box = box.parentElement) {
-      const menus = [...box.querySelectorAll('[class*="select" i],[role="combobox"]')].filter((el) => visible(el) && !inLists(el) && !el.contains(head) && shortText(text(el)) && !text(el).includes('\n'));
-      if (menus.length) return shortText(text(menus[0])).slice(0, 60);
+  // ── One list: open the import page with it ──
+  function sendOne(payload) {
+    const url = `${ORIGIN}/import.html#${encodeURIComponent(JSON.stringify(payload))}`;
+    if (!window.open(url, '_blank')) {
+      navigator.clipboard?.writeText(JSON.stringify(payload)).then(
+        () => alert(`Your browser blocked the pop-up. The list was copied instead: open ${ORIGIN}/import.html and paste it there.`),
+        () => alert('Your browser blocked the pop-up. Allow pop-ups for this site and click the bookmark again.'),
+      );
     }
-    return '';
-  })();
+  }
 
-  // The selected filters are printed on the page, e.g. "Malaysia" and "Last 7 days".
-  const pageText = text(document.body).slice(0, 20000);
-  const payload = {
-    // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-    v: 9,
-    filters,
-    audience,
-    pageUrl: location.href,
-    pageTitle: document.title,
-    capturedAt: new Date().toISOString(),
-    region: (pageText.match(/\b(Malaysia|Singapore|Indonesia|Thailand|Philippines|Vietnam|Brunei|United States|United Kingdom|Australia|Japan|Korea)\b/) || [])[1] || null,
-    period: (pageText.match(/\b(?:Last|Past)\s+(\d{1,3})\s+days?\b/i) || [])[1] || null,
-    cards,
-    extraCards,
-  };
+  // ── TikTok One: pull every category you choose, one after another ──
+  // A small Social Pulse window opens beside this page (so this page stays visible and keeps working).
+  // It lists the categories in this page's menu, ticks the ones you pulled before, and saves each list
+  // this page sends it. This page switches the "Select an audience" menu, waits for the list to change,
+  // reads it, and moves on. The two talk with postMessage; nothing else on the page is touched.
+  function pullAll(start) {
+    const w = 480;
+    const h = Math.min(screen.availHeight - 40, 820);
+    const left = (screen.availLeft || 0) + screen.availWidth - w - 10;
+    const win = window.open(`${ORIGIN}/import.html#batch`, 'socialPulsePull', `popup,width=${w},height=${h},left=${left},top=${(screen.availTop || 0) + 10}`);
+    if (!win) return sendOne(start.payload);
+    window.__socialPulsePulling = true;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const say = (msg) => { try { win.postMessage({ sp: 1, ...msg }, ORIGIN); } catch {} };
+    const label = (el) => (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+    const shown = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+    // A click as a person makes it: pointer and mouse events at the element's middle.
+    const press = (el) => {
+      const r = el.getBoundingClientRect();
+      const o = { bubbles: true, cancelable: true, view: window, button: 0, buttons: 1, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+      const p = { ...o, pointerId: 1, isPrimary: true, pointerType: 'mouse' };
+      el.dispatchEvent(new PointerEvent('pointerdown', p));
+      el.dispatchEvent(new MouseEvent('mousedown', o));
+      el.focus?.({ preventScroll: true });
+      el.dispatchEvent(new PointerEvent('pointerup', { ...p, buttons: 0 }));
+      el.dispatchEvent(new MouseEvent('mouseup', { ...o, buttons: 0 }));
+      el.dispatchEvent(new MouseEvent('click', { ...o, buttons: 0 }));
+    };
+    // The open menu's choices: short one-line items outside the menu box (dropdowns open in a layer of their own).
+    const OPTION = '[role="option"],[role="menuitem"],[role="treeitem"],[class*="option" i],[class*="select-item" i],[class*="dropdown-item" i],[class*="menu-item" i],[class*="list-item" i],li';
+    const optionEls = (menu) => [...document.querySelectorAll(OPTION)].filter((el) => !menu.contains(el) && shown(el)
+      && label(el) && label(el).length <= 50 && !(el.innerText || '').trim().includes('\n') && !el.querySelector(OPTION));
+    async function openMenu(menu) {
+      const before = new Set(optionEls(menu));
+      const targets = [menu, menu.querySelector('[class*="selector" i],[class*="trigger" i],[class*="input" i],input,[role="combobox"]'), menu.firstElementChild].filter(Boolean);
+      for (const t of [...new Set(targets)]) {
+        press(t);
+        for (let i = 0; i < 12; i++) {
+          await sleep(150);
+          const now = optionEls(menu).filter((el) => !before.has(el));
+          if (now.length >= 2) return now;
+        }
+      }
+      return [];
+    }
+    function closeMenu(menu) {
+      for (const t of [document.activeElement, document.body, document]) t?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+      if (optionEls(menu).length) press(document.body);
+    }
+    // The deepest element that still holds just the choice's name (its own click handler may sit there).
+    const innermost = (el) => {
+      for (let c = el; c; ) {
+        const kids = [...c.children].filter((k) => label(k) === label(el));
+        if (kids.length !== 1) return c;
+        c = kids[0];
+      }
+      return el;
+    };
+    const debug = (menu, extra = {}) => ({
+      menu: (menu?.outerHTML || '').replace(/\s+/g, ' ').slice(0, 1500),
+      choices: optionEls(menu || document.body).slice(0, 40).map((el) => `${el.tagName.toLowerCase()}.${String(el.className).slice(0, 60)}: ${label(el)}`),
+      url: location.href,
+      ...extra,
+    });
+    // Category names compared without case, arrows or other symbols ("Travel▾" is "Travel").
+    const norm = (v) => (v || '').toLowerCase().replace(/[^\p{L}\p{N}&]+/gu, ' ').trim();
+    const sameName = (a, b) => !!norm(b) && (norm(a) === norm(b) || norm(a).startsWith(norm(b) + ' '));
+    const sigOf = (p) => p.cards.slice(0, 6).map((c) => c.lines.join('|')).join('\n');
 
-  const url = `${ORIGIN}/import.html#${encodeURIComponent(JSON.stringify(payload))}`;
-  // Send the list to the tab opened at the start. If the browser blocked that tab, or cut it off
-  // from this page, open it now with the list in its address.
-  let sent = false;
-  try {
-    if (win && !win.closed) { win.location.replace(url); sent = true; }
-  } catch {}
-  if (!sent && !window.open(url, '_blank')) {
-    navigator.clipboard?.writeText(JSON.stringify(payload)).then(
-      () => alert(`Your browser blocked the pop-up. The list was copied instead: open ${ORIGIN}/import.html and paste it there.`),
-      () => alert('Your browser blocked the pop-up. Allow pop-ups for this site and click the bookmark again.'),
-    );
+    let acked = false;
+    let stopped = false;
+    let chosen = null;
+    const onMessage = (e) => {
+      if (e.source !== win || e.origin !== ORIGIN || !e.data?.sp) return;
+      if (e.data.type === 'hi') acked = true;
+      if (e.data.type === 'pull') chosen = Array.isArray(e.data.categories) ? e.data.categories.map(String) : [];
+      if (e.data.type === 'stop') stopped = true;
+    };
+    window.addEventListener('message', onMessage);
+    const finish = () => { window.__socialPulsePulling = false; window.removeEventListener('message', onMessage); };
+
+    (async () => {
+      try {
+        // The categories in the menu.
+        let menu = start.menu;
+        const opened = await openMenu(menu);
+        const names = [...new Set(opened.map(label))];
+        // The category on screen, written as in the menu.
+        const current = names.find((n) => sameName(start.payload.audience, n)) || start.payload.audience;
+        closeMenu(menu);
+        await sleep(200);
+        // Hello until the window has loaded and answers (the dashboard may be waking up).
+        for (let i = 0; i < 300 && !acked && !win.closed; i++) {
+          say({ type: 'hello', options: names, current, debug: names.length ? null : debug(menu, { note: 'no choices appeared when the menu was clicked' }) });
+          await sleep(400);
+        }
+        if (!acked) return;
+        say({ type: 'current', payload: start.payload });
+        // Wait for the choice (the window may also just import the list on screen and stop).
+        while (!chosen && !stopped && !win.closed) await sleep(250);
+        if (!chosen?.length) return;
+        let prev = sigOf(start.payload);
+        let onScreen = current;
+        for (const name of chosen) {
+          if (stopped || win.closed) break;
+          say({ type: 'status', category: name, state: 'switching' });
+          let payload;
+          if (sameName(name, onScreen)) {
+            payload = readPage().payload || start.payload;
+          } else {
+            menu = readPage().menu || menu;
+            const opts = await openMenu(menu);
+            const pick = opts.find((el) => sameName(label(el), name));
+            if (!pick) {
+              closeMenu(menu);
+              say({ type: 'fail', category: name, error: opts.length ? `"${name}" isn't in the menu.` : "TikTok's category menu didn't open.", debug: debug(menu, { wanted: name }) });
+              continue;
+            }
+            press(innermost(pick));
+            // Wait for the menu to show the new category and the list to change, then for it to settle.
+            let last = null;
+            let same = 0;
+            const t0 = Date.now();
+            while (Date.now() - t0 < 25_000 && !stopped) {
+              await sleep(500);
+              const r = readPage();
+              if (!r.payload) continue;
+              const sig = sigOf(r.payload);
+              const menuOk = sameName(r.payload.audience, name);
+              if (menuOk && sig !== prev && sig === last) { payload = r.payload; break; }
+              same = menuOk && sig === prev ? same + 1 : 0;
+              // The menu changed but the list stayed the same for 8 s: take it, flagged.
+              if (same >= 16) { payload = { ...r.payload, sameAsBefore: true }; break; }
+              last = sig;
+            }
+            if (!payload) {
+              const r = readPage();
+              say({ type: 'fail', category: name, error: sameName(r.payload?.audience, name) ? 'The list didn\'t load in 25 seconds.' : `The menu didn't change to "${name}".`, debug: debug(r.menu || menu, { wanted: name, menuNow: r.payload?.audience }) });
+              continue;
+            }
+            onScreen = name;
+          }
+          prev = sigOf(payload);
+          say({ type: 'list', category: name, payload: { ...payload, audience: name } });
+        }
+        // Put the menu back where it was.
+        if (!sameName(onScreen, current) && !win.closed) {
+          menu = readPage().menu || menu;
+          const back = (await openMenu(menu)).find((el) => sameName(label(el), current));
+          if (back) press(innermost(back)); else closeMenu(menu);
+        }
+        say({ type: 'done' });
+      } catch (err) {
+        say({ type: 'error', error: String(err?.message || err) });
+      } finally {
+        finish();
+      }
+    })();
   }
 })();

@@ -482,7 +482,7 @@ app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPas
     if (!items.length) return res.status(422).json({ error: `Could not read any ${type} from that page.`, type, detected });
     console.log(`[tiktok import] ${items.length} ${type} (${payload.region || 'region unknown'})`);
     broadcast();
-    res.json({ type, detected, count: items.length, total, pulls, tag, saved, tags: tagChoices(), region: payload.region, period: payload.period, also, oldBookmark: !(payload.v >= BOOKMARK_VERSION) && (payload.v === 8 ? "slow" : "old"),
+    res.json({ type, detected, count: items.length, total, pulls, tag, saved, tags: tagChoices(), region: payload.region, period: payload.period, also, oldBookmark: !(payload.v >= BOOKMARK_VERSION) && (payload.v >= 8 ? "update" : "old"),
       // On a host that wipes its disk, an import without a backup is lost at the next restart.
       backup: config.hosted || imports.backupStatus() !== 'off' ? imports.backupStatus() : 'local', preview: items.slice(0, 12) });
   } catch (e) {
@@ -493,6 +493,15 @@ app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPas
 // The import page asks this after saving: has the copy to GitHub finished? ('saving', 'ok', 'failed', 'off')
 app.post('/api/import/status', express.json({ limit: '1kb' }), requireRefreshPassword, (_req, res) => {
   res.json({ backup: imports.backupStatus() });
+});
+
+// For "pull all" on TikTok One: the categories pulled before (newest pull of each), so the window can tick them.
+app.post('/api/import/tiktok/remembered', express.json({ limit: '1kb' }), requireRefreshPassword, (_req, res) => {
+  const last = new Map();
+  for (const t of ['topics', 'videos']) {
+    for (const p of imports.get()[t]?.pulls || []) if (p.tag && !(last.get(p.tag) > p.at)) last.set(p.tag, p.at);
+  }
+  res.json({ categories: CATEGORIES, pulled: [...last].map(([tag, at]) => ({ tag, at })).sort((a, b) => b.at.localeCompare(a.at)) });
 });
 
 // The tags to offer on the import page: TikTok One's categories, then any others already used.

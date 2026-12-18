@@ -47,6 +47,8 @@ function row(type, it) {
     <div style="min-width:0"><div class="t">${esc(t)}</div>${s ? `<div class="s">${esc(s)}</div>` : ''}</div><span class="m">${esc(m)}</span></li>`;
 }
 
+// What the import page says about the copy to GitHub.
+const lostText = (b) => ({ ok: ' ✓ Saved to your backup.', saving: ' Copying to your backup…', off: ' ⚠ This online dashboard has no backup set up, so this list will disappear the next time the server restarts. Set GITHUB_TOKEN on the host (see README).', failed: ' ⚠ The backup copy could not be saved, so this list may disappear the next time the server restarts.' }[b] || '');
 async function send(type) {
   show('Importing…', 'Saving the list to your dashboard.');
   $('#tagRow').hidden = true;
@@ -81,12 +83,11 @@ async function send(type) {
     ? ` ⚠ This list is for ${res.region}, not Malaysia. On the TikTok page, change the country menu to Malaysia, wait for the list to reload, then click the bookmark again.`
     : '';
   const plus = res.also?.videos ? ` + ${res.also.videos} videos` : '';
-  const old = res.oldBookmark === 'slow'
-    ? ' Tip: a faster bookmark is out (this tab opens at once). To get it, refresh the dashboard, open "How to import TikTok trends", delete the old bookmark and drag the new one in.'
+  const old = res.oldBookmark === 'update'
+    ? ' Tip: a new bookmark is out. On TikTok One it pulls all your categories in one click. To get it, refresh the dashboard, open "How to import TikTok trends", delete the old bookmark and drag the new one in.'
     : res.oldBookmark
       ? ' ⚠ Your bookmark is an old version, so some details are missing. Refresh the dashboard, open "How to import TikTok trends", delete the old bookmark and drag the new one in.'
       : '';
-  const lostText = (b) => ({ ok: ' ✓ Saved to your backup.', saving: ' Copying to your backup…', off: ' ⚠ This online dashboard has no backup set up, so this list will disappear the next time the server restarts. Set GITHUB_TOKEN on the host (see README).', failed: ' ⚠ The backup copy could not be saved, so this list may disappear the next time the server restarts.' }[b] || '');
   // Pulls of the same list on the same day stack, e.g. the "anime" list then the "travel" list.
   const stacked = res.pulls > 1
     ? ` Added to your list: it now has ${res.total} ${NAMES[res.type]} from ${res.pulls} pulls${res.tag ? `, and this pull replaced any earlier "${res.tag}" pull` : ''}.`
@@ -164,8 +165,183 @@ window.addEventListener('hashchange', () => {
   send();
 });
 
+// ── "Pull all" on TikTok One: this window lists the categories, the TikTok page switches and reads each one ──
+// Messages are taken only from the page that opened this window, and only from a tiktok.com address
+// (or, on your own computer, from localhost for testing).
+const fromTikTok = (e) => !!e.source && e.source === window.opener && (/^https:\/\/([a-z0-9-]+\.)*tiktok\.com$/.test(e.origin)
+  || (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(e.origin)));
+/** POST with the password rule of this page: asks for it when the server wants it. */
+async function postJson(url, body) {
+  for (;;) {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, password }) })
+      .then(async (x) => ({ status: x.status, ...(await x.json().catch(() => ({}))) })).catch(() => null);
+    if (r?.status !== 401) {
+      if (r && r.status < 400 && password) localStorage.setItem(PW_KEY, password);
+      return r;
+    }
+    const wrong = !!password;
+    localStorage.removeItem(PW_KEY);
+    const entered = prompt(`${wrong ? 'Wrong password. ' : ''}Enter the dashboard's refresh password to import:`);
+    if (!entered) return { status: 401, error: 'A password is needed to import on this dashboard.' };
+    password = entered.trim();
+  }
+}
+const PICK_KEY = 'socialPulsePullPick';
+let batch = null;
+function batchMode() {
+  $('#result').hidden = true;
+  $('#batchBox').hidden = false;
+  document.title = 'Pull TikTok One · Social Pulse';
+  window.addEventListener('message', onBatchMessage);
+  setTimeout(() => {
+    if (!batch) $('#bMsg').textContent = 'No answer from the TikTok page. Close this window, make sure TikTok One is open, and click the bookmark there again.';
+  }, 20_000);
+}
+async function onBatchMessage(e) {
+  if (!fromTikTok(e) || !e.data?.sp) return;
+  const m = e.data;
+  if (m.type === 'hello') {
+    e.source.postMessage({ sp: 1, type: 'hi' }, e.origin);
+    if (batch) return;
+    batch = { tell: (msg) => e.source.postMessage({ sp: 1, ...msg }, e.origin), options: m.options || [], current: m.current || '', rows: new Map(), saving: Promise.resolve(), ok: 0, total: 0 };
+    if (m.debug) showDebug(m.debug);
+    $('#bMsg').textContent = 'Reading which categories you pulled before…';
+    const r = await postJson('/api/import/tiktok/remembered', {});
+    batch.pulled = r?.pulled || [];
+    return showPick(r?.error);
+  }
+  if (!batch) return;
+  if (m.type === 'current') batch.payload = m.payload;
+  else if (m.type === 'status') setRow(m.category, 'Switching and reading…');
+  else if (m.type === 'list') batch.saving = batch.saving.then(() => saveOne(m.category, m.payload));
+  else if (m.type === 'fail') { setRow(m.category, `⚠ ${m.error}`, 'err'); showDebug(m.debug); }
+  else if (m.type === 'done' || m.type === 'error') {
+    if (m.error) $('#bMsg').textContent = `⚠ Stopped: ${m.error}`;
+    batch.saving.then(finishBatch);
+  }
+}
+const pulledAt = (name) => batch.pulled.find((p) => p.tag.toLowerCase() === name.toLowerCase())?.at;
+const dayOf = (iso) => new Date(iso).toLocaleDateString('en-GB', { timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'short' });
+let countdown = null;
+function showPick(error) {
+  const { options, current } = batch;
+  $('#bOnly').textContent = `Only ${current || 'the one on screen'}`;
+  if (!options.length) {
+    // The menu didn't open by itself: the list on screen can still be imported.
+    $('#bMsg').textContent = `Couldn't open TikTok's category menu by itself, so only the list on screen${current ? ` (${current})` : ''} can be imported now.${error ? ` ${error}` : ''}`;
+    $('#bPick').hidden = false;
+    $('#bList').hidden = true;
+    $('#bGo').hidden = true;
+    document.querySelector('.bsel').hidden = true;
+    return;
+  }
+  let saved = [];
+  try { saved = JSON.parse(localStorage.getItem(PICK_KEY) || '[]'); } catch {}
+  const before = options.filter((o) => pulledAt(o));
+  const lower = (a) => a.map((x) => x.toLowerCase());
+  const ticked = new Set(lower(saved.length ? saved : before.length ? before : [current]));
+  $('#bList').innerHTML = options.map((o) => `<label><input type="checkbox" value="${esc(o)}"${ticked.has(o.toLowerCase()) ? ' checked' : ''}><span>${esc(o)}${o === current ? ' <small>(on screen)</small>' : ''}<br><small>${pulledAt(o) ? `last pulled ${esc(dayOf(pulledAt(o)))}` : 'never pulled'}</small></span></label>`).join('');
+  $('#bMsg').textContent = before.length
+    ? `Ticked: the categories you chose last time (or pulled before). Change them if you like.${error ? ` ${error}` : ''}`
+    : `Tick the categories to pull. Next time they're remembered.${error ? ` ${error}` : ''}`;
+  $('#bPick').hidden = false;
+  // A list you've used before starts by itself after a few seconds (any click stops the countdown).
+  if (saved.length || before.length) {
+    let n = 5;
+    const tick = () => { updateGo(n > 0 ? ` · starts in ${n}` : ''); if (n-- <= 0) { stopCountdown(); go(); } };
+    tick();
+    countdown = setInterval(tick, 1000);
+  } else updateGo();
+}
+const picked = () => [...document.querySelectorAll('#bList input:checked')].map((i) => i.value);
+function updateGo(extra = '') {
+  const n = picked().length;
+  $('#bGo').disabled = !n;
+  $('#bGo').textContent = `Pull ${n} categor${n === 1 ? 'y' : 'ies'}${extra}`;
+}
+function stopCountdown() { clearInterval(countdown); countdown = null; }
+$('#bPick').addEventListener('click', (e) => { if (countdown && !e.target.closest('#bGo')) { stopCountdown(); updateGo(); } });
+$('#bList').addEventListener('change', () => updateGo());
+$('#bAll').addEventListener('click', () => { document.querySelectorAll('#bList input').forEach((i) => (i.checked = true)); updateGo(); });
+$('#bNone').addEventListener('click', () => { document.querySelectorAll('#bList input').forEach((i) => (i.checked = false)); updateGo(); });
+$('#bPrev').addEventListener('click', () => { document.querySelectorAll('#bList input').forEach((i) => (i.checked = !!pulledAt(i.value))); updateGo(); });
+$('#bGo').addEventListener('click', () => { stopCountdown(); go(); });
+$('#bOnly').addEventListener('click', async () => {
+  stopCountdown();
+  if (!batch) return;
+  // The list on screen follows the first hello by a moment.
+  for (let i = 0; i < 40 && !batch.payload; i++) await new Promise((r) => setTimeout(r, 250));
+  if (!batch.payload) return ($('#bMsg').textContent = 'The list from the TikTok page didn\'t arrive. Close this window and click the bookmark again.');
+  batch.tell({ type: 'pull', categories: [] });
+  startProgress([batch.current || 'On screen']);
+  await saveOne(batch.current || 'On screen', batch.payload);
+  finishBatch();
+});
+function go() {
+  const list = picked();
+  if (!list.length || !batch) return;
+  try { localStorage.setItem(PICK_KEY, JSON.stringify(list)); } catch {}
+  // The one on screen first: it needs no switching.
+  const order = [...list.filter((x) => x === batch.current), ...list.filter((x) => x !== batch.current)];
+  startProgress(order);
+  batch.tell({ type: 'pull', categories: order });
+}
+function startProgress(names) {
+  $('#bPick').hidden = true;
+  $('#bProg').hidden = false;
+  $('#bEnd').hidden = false;
+  batch.total = names.length;
+  // The TikTok tab closed halfway: finish with what arrived.
+  const watch = setInterval(() => {
+    if (batch.finished) return clearInterval(watch);
+    if (!window.opener || window.opener.closed) { clearInterval(watch); batch.saving.then(finishBatch); }
+  }, 2000);
+  $('#bMsg').textContent = `Pulling ${names.length} categor${names.length === 1 ? 'y' : 'ies'}. Leave the TikTok page open; you can watch it switch.`;
+  $('#bProg').innerHTML = names.map((n) => `<li data-name="${esc(n)}"><span>${esc(n)}</span><span class="st">Waiting</span></li>`).join('');
+}
+function setRow(name, status, cls = '') {
+  const li = [...document.querySelectorAll('#bProg li')].find((x) => x.dataset.name === name);
+  if (!li) return;
+  li.className = cls;
+  li.querySelector('.st').textContent = status;
+}
+async function saveOne(category, p) {
+  setRow(category, 'Saving…');
+  const r = await postJson('/api/import/tiktok', { payload: p });
+  if (!r || r.error || r.status >= 400) return setRow(category, `⚠ ${r?.error || 'Could not reach the dashboard.'}`, 'err');
+  batch.ok++;
+  batch.backup = r.backup;
+  const notes = [r.region && !/malaysia/i.test(r.region) && `region ${r.region}`, p.sameAsBefore && 'same list as the one before'].filter(Boolean);
+  setRow(category, `✓ ${r.count} ${NAMES[r.type] || r.type}${r.also?.videos ? ` + ${r.also.videos} videos` : ''}${notes.length ? ` · ⚠ ${notes.join(', ')}` : ''}`, notes.length ? 'err' : 'ok');
+}
+function finishBatch() {
+  if (!batch || batch.finished) return;
+  batch.finished = true;
+  $('#bStop').hidden = true;
+  $('#bDash').hidden = false;
+  // Rows the TikTok page never got to (stopped, or the page was closed).
+  for (const li of document.querySelectorAll('#bProg li')) if (/^(Waiting|Switching)/.test(li.querySelector('.st').textContent)) li.querySelector('.st').textContent = 'Not pulled';
+  $('#bMsg').textContent = batch.ok
+    ? `Done: ${batch.ok} of ${batch.total} categor${batch.total === 1 ? 'y' : 'ies'} pulled. They're on your dashboard now.`
+    : 'Nothing was pulled.';
+  const say = (b) => ($('#bBackup').textContent = lostText(b).trim());
+  say(batch.backup);
+  if (batch.backup === 'saving') watchBackup(say);
+}
+$('#bStop').addEventListener('click', () => {
+  batch?.tell({ type: 'stop' });
+  $('#bStop').disabled = true;
+  $('#bMsg').textContent = 'Stopping after the current category…';
+});
+function showDebug(d) {
+  if (!d) return;
+  $('#bDebug').hidden = false;
+  $('#bDebugText').value += `${JSON.stringify(d, null, 1)}\n`;
+}
+
 payload = readHash();
 if (payload) send();
+else if (location.hash === '#batch') batchMode();
 else if (location.hash === '#reading') {
   show('Reading the TikTok page…', 'The list arrives here in a moment. Keep this tab open.');
   waiting = setTimeout(() => {

@@ -431,3 +431,11 @@ dialog.share .vid-meta p { -webkit-line-clamp: unset; display: block; line-heigh
 @media (max-width: 560px) { .share-row { grid-template-columns: 1fr auto auto; } .share-url { grid-column: 1 / -1; grid-row: 2; } }
 /* Someone who opened a view-only link: nothing that changes the dashboard. */
 body.viewer :is(#refreshAll, [data-refresh], #removeVideos, #restoreVideos, #untagBtn, [data-watch-sound], [data-unwatch], #itemWatch, #pullReminder, #shareBtn, [data-ttimport]) { display: none !important; }
+/* Pull all */
+dialog.pull { width: min(560px, 94vw); }
+.pull-list { display: grid; gap: 2px; margin: 4px 0 12px; }
+.pull-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 4px; border-top: 1px solid var(--line); cursor: pointer; line-height: 1.45; }
+.pull-row:first-child { border-top: 0; }
+.pull-row input { margin-top: 4px; }
+.pull-row.off { cursor: default; opacity: .75; }
+.pull-row small a { color: var(--accent); }

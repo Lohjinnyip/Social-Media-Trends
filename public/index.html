@@ -25,7 +25,7 @@
     <div class="top-right">
       <span id="live" class="live off"><i></i><span>Connecting…</span></span>
       <span id="clock" class="clock" title="Malaysia time (MYT)"></span>
-      <button id="refreshAll" class="btn">↻ Refresh all</button>
+      <button id="refreshAll" class="btn" title="Pull the latest from TikTok, Instagram, Facebook and YouTube">↻ Pull all</button>
       <button id="themeToggle" class="btn icon" title="Toggle theme" aria-label="Toggle theme">◐</button>
       <button id="shareBtn" class="btn" hidden title="Make a view-only link for someone">🔗 Share</button>
       <span id="who" class="who" hidden></span>
@@ -175,6 +175,7 @@
         <div class="cc-links"><a class="htag official" id="cc-insight" target="_blank" rel="noopener">Trending topics + videos (TikTok One) ↗</a><a class="htag official" id="cc-hashtags" target="_blank" rel="noopener">Trending hashtags, Malaysia, 7 days ↗</a></div>
         <p class="muted">Optional, for sounds: <a class="htag" id="cc-music" target="_blank" rel="noopener">🎵 Commercial Music Library ↗</a> TikTok's songs that brands may use in their posts. It isn't a trending chart: Creative Center no longer ranks trending songs. The bookmark can try to save the songs on screen as a sound list.</p></li>
       <li>Click <b id="ttName">📥 Send to Social Pulse</b> in your bookmarks bar. A tab opens showing what was imported, and the dashboard updates. Do this on both pages.</li>
+      <li><b>All your TikTok One categories in one click:</b> on TikTok One, the bookmark opens a small Social Pulse window beside the page, with the categories in <i>Select an audience</i>. The ones you pulled before are ticked, and it starts by itself after 5 seconds (or press <b>Pull</b>). Leave the TikTok page open: it switches category, reads each list and puts the menu back. <b>Only …</b> imports just the one on screen.</li>
       <li><b>See what's saved:</b> every import is also kept in a backup (a private GitHub Gist), so it survives restarts. To look at it:
         <ul class="tt-notes">
           <li><b>Tags:</b> on TikTok One, pick a category in <i>Select an audience</i> (e.g. Games), press Search, then click the bookmark. The pull is tagged "Games" and replaces your last Games pull; other tags stay for a week. Change category and click again for the next tag. If the tag is wrong or missing, fix it on the page that opens. On the dashboard, the 🏷 buttons and the video menu show one tag at a time.</li>
@@ -235,6 +236,15 @@
       <button type="button" class="btn" id="itemWatch">☆ Watch</button>
       <a class="btn" id="itemOpen" target="_blank" rel="noopener">Open on TikTok ↗</a>
     </div>
+  </dialog>
+
+  <dialog id="pullDialog" class="share pull" aria-labelledby="pullTitle">
+    <div class="vid-head">
+      <div class="vid-meta"><h2 id="pullTitle">↻ Pull all</h2><p class="muted">Choose what to pull now. Your choices are remembered.</p></div>
+      <button type="button" class="btn" id="pullClose" aria-label="Close">✕</button>
+    </div>
+    <div id="pullList" class="pull-list"></div>
+    <div class="pw-actions"><button type="button" class="btn primary" id="pullGo">Pull selected</button></div>
   </dialog>
 
   <dialog id="shareDialog" class="share" aria-labelledby="shareTitle">
