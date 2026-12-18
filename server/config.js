@@ -17,6 +17,10 @@ export const config = {
   // Manual refresh needs this password. On a public host with none set, manual refresh is off.
   refreshPassword: env.REFRESH_PASSWORD?.trim() || '',
   hosted: !!env.RENDER || env.NODE_ENV === 'production',
+  // Sign-in for the whole dashboard: this username with REFRESH_PASSWORD. Hosted, the site stays closed until both are set.
+  loginUsername: env.LOGIN_USERNAME?.trim() || '',
+  // Optional: changing it signs every browser out.
+  sessionSecret: env.SESSION_SECRET?.trim() || '',
 
   // Backup of TikTok imports in a private GitHub Gist (token needs the "gist" permission).
   // GITHUB_API_URL is only for tests (a stand-in for GitHub); leave it unset.

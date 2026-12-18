@@ -111,13 +111,16 @@ export function createGistBackup({ token, gistId, apiUrl } = {}) {
       return revisions.get(version);
     },
     archived: listArchive,
-    /** One archived day: { state, savedAt }. `raw` is from archived(); it names one version of the file. */
-    async readArchived(raw) {
-      if (!revisions.has(raw)) {
-        const saved = await (await call('GET', raw)).json();
-        remember(raw, { state: saved.state || {}, savedAt: saved.savedAt || null });
-      }
-      return revisions.get(raw);
+    /**
+     * One archived day: { state, savedAt }. `raw` is from archived(); it names one version of the file.
+     * keep: false reads it without keeping it (a whole day is megabytes; the history keeps only a digest).
+     */
+    async readArchived(raw, { keep = true } = {}) {
+      if (revisions.has(raw)) return revisions.get(raw);
+      const saved = await (await call('GET', raw)).json();
+      const out = { state: saved.state || {}, savedAt: saved.savedAt || null };
+      if (keep) remember(raw, out);
+      return out;
     },
     /** Saves `state` as the given day (YYYY-MM-DD) in that month's archive, making the month's gist if needed. */
     async archiveDay(day, state, savedAt = new Date().toISOString()) {

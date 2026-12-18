@@ -19,7 +19,9 @@ import { costSummary } from './cost.js';
 import { createGistBackup } from './providers/gistBackup.js';
 import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLikeVideos, isShown, IMPORT_TYPES, BOOKMARK_VERSION, myDay, tagOf, cleanTag, CATEGORIES } from './providers/tiktokImport.js';
 import { scoreVideo } from './providers/util.js';
-import { createTrendMoves, MOVE_TYPES } from './trendMoves.js';
+import { createTrendMoves, MOVE_TYPES, itemKey } from './trendMoves.js';
+import { createHistory } from './history.js';
+import { createAuth } from './auth.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const CACHE_FILE = process.env.CACHE_FILE || path.join(ROOT, 'data', 'cache.json');
@@ -29,6 +31,12 @@ const backup = createGistBackup(config.importBackup);
 const imports = createImportStore(IMPORT_FILE, backup);
 // Day-on-day movement of the TikTok lists (new / up / down since the previous pull), from the monthly archive.
 const moves = createTrendMoves(backup, () => imports.get(), () => broadcast());
+// Day-by-day history of the same lists (item charts and the week's summary), also from the archive.
+const history = createHistory(backup, () => imports.get());
+/** After an import or tag change: movement and the week's summary are worked out again. */
+const listsChanged = () => { moves.refresh(); history.changed(); };
+// Sign-in for the whole site (LOGIN_USERNAME + REFRESH_PASSWORD).
+const auth = createAuth({ username: config.loginUsername, password: config.refreshPassword, hosted: config.hosted, secret: config.sessionSecret });
 /** An imported list's items; hashtags, topics and songs carry `move` ('new' or places moved) when they changed. */
 const imported = (type) => {
   const items = imports.get()[type]?.items || [];
@@ -170,6 +178,8 @@ function aggregateSounds(videos) {
     e.trendRank ??= t.rank;
     e.creativeCenter = true;
     e.move ??= t.move;
+    // The key of its day-by-day history (the chart in the pop-up).
+    e.histKey ??= itemKey('songs', t);
     e.cover ||= t.cover;
     e.url ||= t.url;
     map.set(key, e);
@@ -296,7 +306,18 @@ function snapshot() {
     },
     sounds: aggregateSounds(videos),
     hashtags: aggregateHashtags(videos),
+    watch: watchStatus(),
   };
+}
+
+/** The watchlist, each with the lists whose newest pull dropped it (where it was on the pull before). */
+function watchStatus() {
+  return imports.watch().map((w) => {
+    const dropped = w.kind === 'sound'
+      ? (w.hist ? moves.droppedFrom('songs', w.hist).map((tag) => ({ type: 'songs', tag })) : [])
+      : ['hashtags', 'topics'].flatMap((type) => moves.droppedFrom(type, w.key).map((tag) => ({ type, tag })));
+    return { ...w, dropped };
+  });
 }
 
 // ── Live push (Server-Sent Events) ───────────────────────────────────
@@ -340,6 +361,14 @@ function compressed(b, encoding) {
 
 // ── HTTP ─────────────────────────────────────────────────────────────
 const app = express();
+// Render's proxy says whether the visit was over HTTPS (for the sign-in cookie's Secure flag).
+app.set('trust proxy', true);
+app.get('/healthz', (_req, res) => res.type('text').send('ok'));
+// Everything below needs a sign-in, except the sign-in page itself and the bookmark's import page.
+app.use(auth.gate);
+app.post('/api/login', express.json({ limit: '2kb' }), auth.login);
+app.post('/api/logout', auth.logout);
+app.get('/api/session', auth.session);
 app.use(express.static(path.join(ROOT, 'public')));
 
 app.get('/api/state', async (req, res) => {
@@ -375,6 +404,8 @@ let badPasswords = { count: 0, since: 0 };
 const sha256 = (s) => createHash('sha256').update(s).digest();
 
 function requireRefreshPassword(req, res, next) {
+  // Signed in as the owner: no password needed.
+  if (auth.required && req.user?.role === 'owner') return next();
   if (!config.refreshPassword) {
     if (!config.hosted) return next();
     return res.status(403).json({ error: 'Manual refresh is off. Set REFRESH_PASSWORD on the server to turn it on.' });
@@ -445,7 +476,7 @@ app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPas
     const { items, total, pulls, at } = await imports.save(payload, type, tag);
     if (at) saved.push({ type, at });
     backupView = null;
-    moves.refresh();
+    listsChanged();
     if (!items.length) return res.status(422).json({ error: `Could not read any ${type} from that page.`, type, detected });
     console.log(`[tiktok import] ${items.length} ${type} (${payload.region || 'region unknown'})`);
     broadcast();
@@ -473,7 +504,7 @@ app.post('/api/import/tiktok/tag', express.json({ limit: '4kb' }), requireRefres
   }
   if (!changed) return res.status(404).json({ error: 'That import is no longer in the list.' });
   backupView = null;
-  moves.refresh();
+  listsChanged();
   console.log(`[tiktok import] tagged ${changed} pull(s) as ${tag || '(no tag)'}`);
   broadcast();
   res.json({ tag, changed });
@@ -486,7 +517,7 @@ app.post('/api/import/tiktok/untag', express.json({ limit: '4kb' }), requireRefr
   const pulls = await imports.untag(tag);
   if (!pulls) return res.status(404).json({ error: `No pulls have the tag "${tag}".` });
   backupView = null;
-  moves.refresh();
+  listsChanged();
   console.log(`[tiktok import] removed the tag ${tag} from ${pulls} pull(s)`);
   broadcast();
   res.json({ tag, pulls });
@@ -564,6 +595,47 @@ app.delete('/api/import/tiktok/:type', requireRefreshPassword, async (req, res) 
   res.json({ removed: req.params.type });
 });
 
+// ── Watchlist, item history and the week's summary ──
+// Pin or unpin a hashtag/topic (kind 'tag', key = its name) or a sound (kind 'sound', key = the dashboard's sound key;
+// hist = its key in the TikTok song lists, for movement and history).
+const MAX_WATCH = 200;
+const str = (v, max = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+app.post('/api/watch', express.json({ limit: '4kb' }), requireRefreshPassword, async (req, res) => {
+  const kind = req.body?.kind === 'sound' ? 'sound' : req.body?.kind === 'tag' ? 'tag' : null;
+  let key = str(req.body?.key);
+  if (!kind || !key) return res.status(400).json({ error: 'Nothing to pin.' });
+  if (kind === 'tag') key = key.toLowerCase().replace(/^#/, '');
+  const list = imports.watch().filter((w) => !(w.kind === kind && w.key === key));
+  const on = req.body?.on !== false;
+  if (on) {
+    if (list.length >= MAX_WATCH) return res.status(400).json({ error: `The watchlist is full (${MAX_WATCH}). Unpin something first.` });
+    list.push({ kind, key, label: str(req.body?.label) || key, hist: str(req.body?.hist) || undefined, at: new Date().toISOString() });
+  }
+  await imports.setWatch(list);
+  broadcast();
+  res.json({ on, count: list.length });
+});
+
+// ?kind=tag|sound&key=… : the item's place on each day its lists were pulled, over the last 4 weeks.
+app.get('/api/history', async (req, res) => {
+  const kind = req.query.kind === 'sound' ? 'sound' : 'tag';
+  const key = str(req.query.key);
+  if (!key) return res.status(400).json({ error: 'No item given.' });
+  try {
+    res.set('Cache-Control', 'no-store').json({ kind, key, archive: !!backup, ...(await history.item(kind, key)) });
+  } catch (e) {
+    res.status(502).json({ error: `Could not read the archive: ${e.message}` });
+  }
+});
+
+app.get('/api/weekly', async (_req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store').json(await history.weekly());
+  } catch (e) {
+    res.status(502).json({ error: `Could not read the archive: ${e.message}` });
+  }
+});
+
 // Thumbnails/audio from these CDNs refuse hotlinking, so we relay them.
 // Restricted to known media hosts so this can't be used as an open proxy.
 const MEDIA_HOSTS = ['tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokcdn-eu.com', 'ibyteimg.com', 'muscdn.com', 'tiktokv.com', 'byteoversea.com', 'cdninstagram.com', 'fbcdn.net'];
@@ -601,10 +673,11 @@ app.get('/api/media', async (req, res) => {
 await loadCache();
 await imports.load();
 // In the background: reading earlier days from GitHub shouldn't hold up startup.
-moves.run();
+moves.run().then(() => history.weekly()).catch((e) => console.error('[history] could not read the archive:', e.message));
 schedule();
 app.listen(config.port, () => {
   console.log(`\nMalaysia Social Pulse → http://localhost:${config.port}`);
+  console.log(auth.required ? (auth.ready ? '  Sign-in on' : '  Sign-in needed but not set up: set LOGIN_USERNAME and REFRESH_PASSWORD. The site stays closed until then.') : '  Sign-in off (open on this computer)');
   for (const [k, s] of Object.entries(snapshot().providers)) console.log(`  ${k.padEnd(10)} ${s.connected ? '✓ ' + s.via : '✗ ' + s.hint}`);
   if (config.apifyToken) console.log(`\n  Apify cost estimate: ${costSummary()}`);
   console.log();

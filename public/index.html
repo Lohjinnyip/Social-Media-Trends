@@ -27,6 +27,8 @@
       <span id="clock" class="clock" title="Malaysia time (MYT)"></span>
       <button id="refreshAll" class="btn">↻ Refresh all</button>
       <button id="themeToggle" class="btn icon" title="Toggle theme" aria-label="Toggle theme">◐</button>
+      <span id="who" class="who" hidden></span>
+      <button id="logoutBtn" class="btn" hidden>Sign out</button>
     </div>
   </header>
 
@@ -61,12 +63,28 @@
         </div>
         <div id="videos" class="video-grid"></div>
       </div>
+
+      <div class="panel" id="weekPanel">
+        <div class="panel-head">
+          <h2>📈 This week <span class="muted" id="weekRange"></span></h2>
+          <div class="controls">
+            <div class="seg small plat" id="weekType" aria-label="Which list"></div>
+            <select id="weekTag" aria-label="Category" hidden></select>
+          </div>
+        </div>
+        <div id="week"></div>
+      </div>
     </section>
 
     <aside class="col-side">
+      <div class="panel" id="watchPanel">
+        <div class="panel-head"><h2>👀 Watching <span class="muted" id="watchCount"></span></h2></div>
+        <div id="watchList" class="watch-list"></div>
+      </div>
+
       <div class="panel">
         <div class="panel-head">
-          <h2>Sounds &amp; music</h2>
+          <h2>Sounds &amp; music <button type="button" class="btn sm" id="soundsCsv" title="Download this list (with the filters below) as an Excel file">⬇ Excel</button></h2>
           <div class="seg small" id="soundFilter">
             <button data-v="all" class="on">All</button>
             <button data-v="music">Music</button>
@@ -78,7 +96,7 @@
       </div>
 
       <div class="panel">
-        <div class="panel-head"><h2>Trending hashtags</h2><div class="seg small plat" id="tagPlatform" aria-label="Hashtags by platform"></div></div>
+        <div class="panel-head"><h2>Trending hashtags <button type="button" class="btn sm" id="tagsCsv" title="Download the hashtags and topics shown (with the current filters) as an Excel file">⬇ Excel</button></h2><div class="seg small plat" id="tagPlatform" aria-label="Hashtags by platform"></div></div>
         <div id="hashtags"></div>
       </div>
 
@@ -186,6 +204,7 @@
         <section>
           <div class="vs-head"><h3>Caption</h3><button type="button" class="btn sm" data-copy="caption">📋 Copy</button></div>
           <p class="vs-text" id="vsCaption"></p>
+          <button type="button" class="vs-more" id="vsCapMore" hidden>Show more</button>
         </section>
         <section>
           <div class="vs-head"><h3>Hashtags <small id="vsTagCount"></small></h3><button type="button" class="btn sm" data-copy="tags">📋 Copy all</button></div>
@@ -201,6 +220,19 @@
         </section>
         <button type="button" class="btn" data-copy="all">📋 Copy everything</button>
       </aside>
+    </div>
+  </dialog>
+
+  <dialog id="itemDialog" class="item viz" aria-labelledby="itemTitle">
+    <div class="vid-head">
+      <div class="vid-meta"><h2 id="itemTitle"></h2><p id="itemNow" class="muted"></p></div>
+      <button type="button" class="btn" id="itemClose" aria-label="Close">✕</button>
+    </div>
+    <div id="itemChart" class="item-chart"></div>
+    <details id="itemTableBox" class="item-table" hidden><summary>Show as a table</summary><div id="itemTable"></div></details>
+    <div class="pw-actions">
+      <button type="button" class="btn" id="itemWatch">☆ Watch</button>
+      <a class="btn" id="itemOpen" target="_blank" rel="noopener">Open on TikTok ↗</a>
     </div>
   </dialog>
 

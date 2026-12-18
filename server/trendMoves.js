@@ -31,7 +31,7 @@ function byTag(items) {
  *            groups: { type: { tag: { since, new, up, down, dropped, droppedTop } } } }
  */
 export function createTrendMoves(backup, getState, onChange) {
-  let result = { items: {}, groups: {} };
+  let result = { items: {}, groups: {}, dropped: {} };
   let timer = null;
   let running = null;
   let again = false;
@@ -40,7 +40,7 @@ export function createTrendMoves(backup, getState, onChange) {
     const state = getState();
     // Newest first; listed again each time, so yesterday's file is always there after midnight.
     const days = await backup.archived();
-    const out = { items: {}, groups: {} };
+    const out = { items: {}, groups: {}, dropped: {} };
     for (const type of MOVE_TYPES) {
       for (const [tag, list] of byTag(state[type]?.items || [])) {
         const firstAt = list.map((it) => it.pulledAt).filter(Boolean).sort()[0] || state[type].importedAt;
@@ -81,6 +81,7 @@ export function createTrendMoves(backup, getState, onChange) {
         }
         const dropped = base.filter((it) => !isSet.has(itemKey(type, it)));
         (out.items[type] ||= {})[tag] = moves;
+        (out.dropped[type] ||= {})[tag] = new Set(dropped.map((it) => itemKey(type, it)));
         (out.groups[type] ||= {})[tag] = { since, new: fresh, up, down, dropped: dropped.length, droppedTop: dropped.slice(0, 20).map((it) => it.name || it.title) };
       }
     }
@@ -113,5 +114,7 @@ export function createTrendMoves(backup, getState, onChange) {
     /** One item's movement: 'new', places moved, or undefined (no change, or nothing to compare with). */
     of: (type, it) => result.items[type]?.[tagOfItem(it)]?.[itemKey(type, it)],
     groups: () => result.groups,
+    /** The tags of a list whose newest pull no longer has this item (it was on the pull before). */
+    droppedFrom: (type, key) => Object.entries(result.dropped[type] || {}).filter(([, keys]) => keys.has(key)).map(([tag]) => tag),
   };
 }

@@ -23,6 +23,16 @@ npm start               # http://localhost:3000
 
 News and Google Trends work immediately with no keys. Other panels show setup instructions until a provider is configured.
 
+## Sign-in
+
+Online, the whole dashboard is behind a sign-in page: one username and password, yours, with no sign-up.
+
+- The username is `LOGIN_USERNAME` and the password is `REFRESH_PASSWORD`. Set both in Render → your service → **Environment**. Forgot them? They're shown there.
+- On a public host (Render, or `NODE_ENV=production`) the site stays closed until both are set; the sign-in page says what is missing. On your own computer it is open unless you set both in `.env`.
+- Signing in keeps you signed in for 30 days in that browser, also across server restarts. While signed in, refresh, import, tags, remove and pins don't ask for the password. **Sign out** is at the top right. Changing the username or password (or `SESSION_SECRET`, optional) signs every browser out.
+- The import page the bookmark opens (`/import.html`) is reachable without signing in, because it shows nothing of the dashboard: saving still needs your session or the password.
+- After 30 wrong sign-ins (from anyone) within 15 minutes, new sign-ins wait 15 minutes. Browsers already signed in are not affected.
+
 ## Free vs paid sources
 
 | Source | Cost | Key needed |
@@ -66,7 +76,11 @@ How it works:
 - It opens `/import.html` on your dashboard with the list attached, and that page saves it to `data/tiktok-import.json`. Imports survive restarts.
 - Imported hashtags and creators appear in the hashtags panel (each list shows its top part; *Show all* opens the rest). Songs appear under *Sounds & music*, with "original sound" entries filed under *Original / SFX*. Videos appear in the TikTok video grid.
 - **Movement since the previous pull.** Hashtags, topics and songs are compared with the same list (and the same tag, e.g. *Games*) from the last pull on an earlier day, read from the monthly archive. Chips show **NEW**, **▲ n** or **▼ n**, where places are counted among the items on both lists, so an item rises only by passing others. Each list shows "vs 17 Dec: 12 new · 3 ▲ · 5 ▼ · 4 dropped" (hover for the dropped names), and *New / Rising / Falling* filters the TikTok lists. This needs the gist backup (`GITHUB_TOKEN`), and starts once a list has been pulled on two different days.
-- **Daily reminder.** A bar under the status strip lists the TikTok pulls not done today (Malaysia time): TikTok One topics, Creative Center hashtags, and the Commercial Music Library when it was saved for a region other than Malaysia or is over a week old. ✕ hides it until the next day.
+- **Daily reminder.** A bar under the status strip lists the TikTok pulls not done today (Malaysia time): TikTok One topics, Creative Center hashtags, and the Commercial Music Library when it was saved for a region other than Malaysia or is over a week old. It also lists watched items that are new, moved 3+ places or dropped out. ✕ hides it until the next day.
+- **History of an item.** Click a hashtag or topic chip (or 📈 beside a music-library song) for its place day by day over the last 4 weeks: one line per list and tag it was on, place 1 at the top, a gap on days it wasn't on the list, dashes across days the list wasn't pulled. *Show as a table* lists the same. Ctrl+click a chip still opens TikTok. History comes from the monthly archive, so it needs `GITHUB_TOKEN`, and a day counts only if that list was pulled that day.
+- **This week.** A panel under the videos compares each list's (and tag's) first and last pull of the last 7 days: biggest climbers and fallers (2+ places, counted among the items on both pulls), most consistent (on the most pulls, then best average place), new arrivals and dropped out. Pick the list (topics, hashtags, music library) and a category. It needs the same list pulled on two different days.
+- **Watchlist.** Pin a hashtag or topic with **☆ Watch** in its pop-up, or a sound with ☆ in its row. The *Watching* panel shows where each is now (place and movement per list, or "not in the current lists", or "dropped out of …"). Pins are saved with the imports, so the backup keeps them; up to 200.
+- **Downloads.** **⬇ Excel** in *Sounds & music* and *Trending hashtags* saves what the panel shows with its current filters, every row (not just the top part), as an .xlsx file (opens in Excel or Google Sheets) with a fixed header row, filter arrows, fitted columns, numbers as numbers and clickable links. Hashtags has a *List* column (trending hashtags, TikTok One topics, in trending videos) with category, place, views, posts, movement and when it was pulled.
 - Each list type keeps its latest import.
 - The bookmark sends raw text and links. The dashboard does the parsing in `server/providers/tiktokImport.js`, so if TikTok changes its page, that parser can be fixed without reinstalling the bookmark. The last raw capture is kept in the same file to help with that.
 - If `REFRESH_PASSWORD` is set, importing asks for it too. The import page remembers it in that browser after it works once.
@@ -177,6 +191,8 @@ Every setting is documented in [`.env.example`](.env.example). The most useful o
 server/
   index.js            Express server: scheduler, cache, SSE live stream, media proxy
   trendMoves.js       Day-on-day movement of the TikTok lists (NEW / up / down), from the monthly archive
+  history.js          Day-by-day history of the same lists: item charts and the week's summary
+  auth.js             Sign-in for the whole site (LOGIN_USERNAME + REFRESH_PASSWORD, signed cookie)
   config.js           Reads .env
   providers/
     apify.js          Starts an Apify actor and waits for its dataset
@@ -198,4 +214,8 @@ public/               Dashboard (vanilla JS, no build step)
 - `GET /api/state`: current snapshot (videos, sounds, hashtags, news, source status). Built once per change and sent compressed (brotli or gzip); at the most data it is about 2.5 MB, or about 190 KB compressed.
 - `GET /api/stream?v=2`: Server-Sent Events. Emits a small `changed` notice whenever anything changes; the page then downloads `/api/state`, and a tab in the background waits until it is looked at again. Without `?v=2` (pages opened before this change) it emits the whole `state` instead.
 - `POST /api/refresh/:source`: `news`, `searchTrends`, `youtube`, `tiktok`, `instagram`, `facebook`, `tiktokTrends` or `all`. Send `{"password": "..."}` as JSON when `REFRESH_PASSWORD` is set. On a public host (Render, or `NODE_ENV=production`) this is off until it is set.
+- `POST /api/login` `{"username", "password"}`, `POST /api/logout`, `GET /api/session`: sign-in. Every other path needs a session when sign-in is on, except `/login.html`, `/import.html` and `/healthz`; changes (`POST`) also accept `{"password"}` as before.
+- `GET /api/history?kind=tag|sound&key=`: one item's place per day over the last 4 weeks. `kind=sound` takes the song's id key (`id:…`).
+- `GET /api/weekly`: the week's summary per list and tag.
+- `POST /api/watch` `{"kind": "tag"|"sound", "key", "label", "hist", "on"}`: pin or unpin.
 - `GET /api/media?url=`: relays TikTok/Instagram/Facebook CDN thumbnails and audio, which block hotlinking. Restricted to those CDN hosts only.

@@ -593,5 +593,12 @@ export function createImportStore(file, backup = null) {
       await persist();
       return n;
     },
+    /** The watchlist: hashtags, topics and sounds pinned on the dashboard, [{ kind, key, label, hist, at }]. Saved with the imports, so the backup keeps it. */
+    watch: () => state.watch || [],
+    async setWatch(list) {
+      if (list.length) state.watch = list;
+      else delete state.watch;
+      await persist();
+    },
   };
 }

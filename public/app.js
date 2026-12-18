@@ -133,10 +133,13 @@ function renderReminder() {
   if (!songs || notMY(songs.region) || Date.now() - Date.parse(songs.importedAt) > 7 * 864e5) {
     items.push({ name: 'Commercial Music Library', note: notMY(songs?.region) ? `saved with region ${songs.region}, not Malaysia` : when(songs?.importedAt), url: CC_PAGES.music });
   }
+  const notes = watchNotes();
   const hidden = localStorage.getItem('pulse-remind-hide') === today;
-  el.hidden = !items.length || hidden;
+  el.hidden = (!items.length && !notes.length) || hidden;
   if (el.hidden) return;
-  el.innerHTML = `<b>📅 TikTok lists to update</b>${items.map((x) => `<span class="ri"${x.title ? ` title="${esc(x.title)}"` : ''}>${esc(x.name)} <span class="muted">· ${esc(x.note)}</span> <a href="${esc(x.url)}" target="_blank" rel="noopener">Open ↗</a></span>`).join('')}<button type="button" class="x" data-remind-hide title="Hide until tomorrow" aria-label="Hide until tomorrow">✕</button>`;
+  el.innerHTML = (items.length ? `<div class="rrow"><b>📅 TikTok lists to update</b>${items.map((x) => `<span class="ri"${x.title ? ` title="${esc(x.title)}"` : ''}>${esc(x.name)} <span class="muted">· ${esc(x.note)}</span> <a href="${esc(x.url)}" target="_blank" rel="noopener">Open ↗</a></span>`).join('')}</div>` : '')
+    + (notes.length ? `<div class="rrow"><b>👀 Watchlist</b>${notes.map((n) => `<button type="button" class="ri rlink" data-item="${n.kind}" data-key="${esc(n.key)}">${esc(n.text)}</button>`).join('')}</div>` : '')
+    + '<button type="button" class="x" data-remind-hide title="Hide until tomorrow" aria-label="Hide until tomorrow">✕</button>';
 }
 document.addEventListener('click', (e) => {
   if (!e.target.closest('[data-remind-hide]')) return;
@@ -288,15 +291,27 @@ function showVideoDetails(v) {
     creator,
     all: [caption && `Caption: ${caption}`, tags.length && `Hashtags: ${tags.map((t) => '#' + t).join(' ')}`, sound && `Sound: ${sound}`, creator && `Creator: ${creator}`, v.url && `Link: ${v.url}`].filter(Boolean).join('\n\n'),
   };
-  $('#vsCaption').textContent = caption || 'No caption.';
+  // A long caption folds to a few lines; "Show more" opens the rest.
+  const cap = $('#vsCaption');
+  cap.textContent = caption || 'No caption.';
+  cap.classList.remove('open');
+  $('#vsCapMore').hidden = !(caption.length > 160 || caption.split('\n').length > 4);
+  $('#vsCapMore').textContent = 'Show more';
+  // Trending hashtags first, then the rest in caption order; past the first few, behind "Show more".
+  const SHOW_TAGS = 6;
+  const rows = tags.map((t, i) => ({ t, i, pop: tagPopularity(t) }))
+    .sort((a, b) => b.pop.hot - a.pop.hot || (b.pop.lines.length > 0) - (a.pop.lines.length > 0) || a.i - b.i);
+  const quiet = rows.filter((r) => !r.pop.lines.length).length;
   $('#vsTagCount').textContent = tags.length ? `· ${tags.length}` : '';
   $('#vsTags').innerHTML = tags.length
-    ? tags.map((t) => {
-      const pop = tagPopularity(t);
-      return `<div class="vs-tag"><button type="button" class="htag${pop.hot ? ' official' : ''}" data-copy-text="#${esc(t)}" title="Copy #${esc(t)}">#${esc(t)}</button>`
-        + `<span class="vs-pop${pop.lines.length ? '' : ' muted'}">${pop.lines.length ? pop.lines.map(esc).join('<br>') : 'Not in your trend lists'}</span>`
-        + `<a class="vs-link" href="https://www.tiktok.com/tag/${encodeURIComponent(t)}" target="_blank" rel="noopener" title="#${esc(t)} on TikTok">↗</a></div>`;
-    }).join('')
+    ? rows.map(({ t, pop }, k) => `<div class="vs-tag"${k >= SHOW_TAGS ? ' data-more hidden' : ''}>`
+        + `<div class="vs-tag-top"><button type="button" class="htag${pop.hot ? ' official' : ''}" data-copy-text="#${esc(t)}" title="Copy #${esc(t)}">#${esc(t)}</button>`
+        + `<button type="button" class="vs-ic" data-item="tag" data-key="${esc(t)}" title="History and ☆ Watch for #${esc(t)}" aria-label="History of #${esc(t)}">📈</button>`
+        + `<a class="vs-ic" href="https://www.tiktok.com/tag/${encodeURIComponent(t)}" target="_blank" rel="noopener" title="#${esc(t)} on TikTok" aria-label="#${esc(t)} on TikTok">↗</a></div>`
+        + (pop.lines.length ? `<div class="vs-pop">${pop.lines.map(esc).join('<br>')}</div>` : '')
+        + '</div>').join('')
+      + (rows.length > SHOW_TAGS ? `<button type="button" class="vs-more" data-more-tags>Show ${rows.length - SHOW_TAGS} more</button>` : '')
+      + (quiet ? `<p class="muted vs-note">${quiet === tags.length ? 'None of these are' : `${quiet} of these aren't`} in your trend lists.</p>` : '')
     : '<span class="muted">No hashtags in the caption.</span>';
   $('#vsSound').innerHTML = s
     ? `<p class="vs-text">♪ <b>${esc(s.title)}</b>${s.author ? ` · ${esc(s.author)}` : ''}${s.original ? ' <span class="tag orig">Original / SFX</span>' : ''}</p>${soundPopularity(s) ? `<p class="vs-pop">${esc(soundPopularity(s))}</p>` : ''}${safeLink(s.url) ? `<a class="vs-link" href="${esc(s.url)}" target="_blank" rel="noopener">Open sound on ${PLATFORM_NAMES[v.platform]} ↗</a>` : ''}`
@@ -345,6 +360,15 @@ async function copyText(text, btn) {
   setTimeout(() => { btn.innerHTML = was; btn.classList.remove('copied'); }, 1200);
 }
 $('#vidDialog').addEventListener('click', (e) => {
+  if (e.target.closest('[data-more-tags]')) {
+    $('#vsTags').querySelectorAll('[data-more]').forEach((r) => (r.hidden = false));
+    return e.target.closest('[data-more-tags]').remove();
+  }
+  if (e.target.closest('#vsCapMore')) {
+    const open = $('#vsCaption').classList.toggle('open');
+    $('#vsCapMore').textContent = open ? 'Show less' : 'Show more';
+    return;
+  }
   const b = e.target.closest('[data-copy], [data-copy-text]');
   if (!b || b.classList.contains('copied')) return;
   copyText(b.dataset.copyText || vidCopy[b.dataset.copy] || '', b);
@@ -512,7 +536,11 @@ function renderSounds() {
         </div>
         <div class="smeta">${on.videos ? `${on.videos} trending video${on.videos > 1 ? 's' : ''}${on.views ? ' · ' + fmt(on.views) + ' views' : ''}` : s.ytRank ? `Trending music video · ${fmt(s.totalViews)} views` : s.creativeCenter ? `TikTok Creative Center${s.commercial ? ' · OK for business use' : ''}` : 'Trending on TikTok Explore'}</div>
       </div>
-      ${audio ? `<button class="play ${playing === audio ? 'on' : ''}" data-audio="${esc(audio)}" aria-label="Preview">${playing === audio ? '❚❚' : '▶'}</button>` : '<span></span>'}
+      <div class="sacts">
+        <button type="button" class="star${watching('sound', s.key) ? ' on' : ''}" data-watch-sound="${esc(s.key)}" title="${watching('sound', s.key) ? 'Watching: click to unpin' : 'Watch this sound'}" aria-label="${watching('sound', s.key) ? 'Unpin' : 'Watch'}">${watching('sound', s.key) ? '★' : '☆'}</button>
+        ${s.histKey ? `<button type="button" class="star" data-item="sound" data-key="${esc(s.key)}" title="Its place day by day" aria-label="History">📈</button>` : ''}
+        ${audio ? `<button class="play ${playing === audio ? 'on' : ''}" data-audio="${esc(audio)}" aria-label="Preview">${playing === audio ? '❚❚' : '▶'}</button>` : ''}
+      </div>
     </div>`;
   }).join('') + moreBtn(moreKey, list.length, 60);
 }
@@ -534,7 +562,7 @@ function renderHashtags() {
   const derived = byPlatformCount(p === 'all' ? allDerived : allDerived.filter((h) => h.platforms?.includes(p)), p);
   let html = '';
   const tagList = (key, list, max = 30) => `<div class="tags">${capped(key, list, max).map((h) =>
-    `<a class="htag official" target="_blank" rel="noopener"${h.category || h.move ? ` title="${esc([h.category, moveTitle(h.move)].filter(Boolean).join(' · '))}"` : ''} href="https://www.tiktok.com/tag/${encodeURIComponent(h.name)}">#${esc(h.name)}${moveBadge(h.move)}${h.posts ? `<small>${fmt(h.posts)} posts</small>` : h.views ? `<small>${fmt(h.views)} views</small>` : ''}</a>`).join('')}${moreBtn(key, list.length, max)}</div>`;
+    `<a class="htag official${watching('tag', h.name) ? ' watched' : ''}" target="_blank" rel="noopener" data-item="tag" data-key="${esc(h.name)}" title="${esc([h.category, moveTitle(h.move), 'Click for its history and ☆ Watch · Ctrl+click opens TikTok'].filter(Boolean).join(' · '))}" href="https://www.tiktok.com/tag/${encodeURIComponent(h.name)}">${watching('tag', h.name) ? '<i class="star-on">★</i>' : ''}#${esc(h.name)}${moveBadge(h.move)}${h.posts ? `<small>${fmt(h.posts)} posts</small>` : h.views ? `<small>${fmt(h.views)} views</small>` : ''}</a>`).join('')}${moreBtn(key, list.length, max)}</div>`;
   // Tagged imports (TikTok One's audience categories) get one group per tag, or only the chosen tag.
   const tagged = (title, list, type) => {
     const tags = state.trends.imports?.[type]?.tags || [];
@@ -574,7 +602,7 @@ function renderHashtags() {
     html += `<div class="subhead">In current trending videos${from.length ? ` · ${esc(from.join(' + '))}` : ''}</div><div class="tags">${capped(`derived:${p}`, derived, 30).map((h) => {
       // With a platform chosen, the number is how many of that platform's videos use the tag.
       const on = onPlatform(h, p);
-      return `<span class="htag" title="Used in ${on.videos} video${on.videos === 1 ? '' : 's'}${on.views ? ` · ${fmt(on.views)} views` : ''}${h.platforms?.length ? ` · ${esc(h.platforms.map((x) => PLATFORM_NAMES[x] || x).join(', '))}` : ''}">#${esc(h.name)}<small>${on.videos}</small></span>`;
+      return `<button type="button" class="htag${watching('tag', h.name) ? ' watched' : ''}" data-item="tag" data-key="${esc(h.name)}" title="Used in ${on.videos} video${on.videos === 1 ? '' : 's'}${on.views ? ` · ${fmt(on.views)} views` : ''}${h.platforms?.length ? ` · ${esc(h.platforms.map((x) => PLATFORM_NAMES[x] || x).join(', '))}` : ''} · Click to ☆ Watch">${watching('tag', h.name) ? '<i class="star-on">★</i>' : ''}#${esc(h.name)}<small>${on.videos}</small></button>`;
     }).join('')}${moreBtn(`derived:${p}`, derived.length, 30)}</div>`;
   }
   if (!html && p !== 'all') {
@@ -723,7 +751,9 @@ function render() {
   renderJobs();
   renderStatus();
   renderReminder();
+  renderWatch();
   renderVideos();
+  loadWeekly();
   renderSounds();
   renderHashtags();
   renderSearchTrends();
@@ -748,6 +778,8 @@ async function loadState() {
   const target = sync.want;
   try {
     const res = await fetch('/api/state', { cache: 'no-store' });
+    // Signed out (or the session ended): to the sign-in page, and back here after.
+    if (res.status === 401) return toLogin();
     if (!res.ok) throw new Error(res.status);
     const next = await res.json();
     const prevVideos = state ? Object.values(state.videos).flat().length : null;
@@ -975,5 +1007,476 @@ tickClock();
 setInterval(tickClock, 1000);
 // Keep "x min ago" and countdowns fresh between pushes.
 setInterval(() => state && (renderStatus(), renderNews()), 15_000);
+
+// ── Sign-in ──────────────────────────────────────────────────────────
+function toLogin() {
+  location.href = `/login.html?next=${encodeURIComponent(location.pathname + location.search + location.hash)}`;
+}
+(async () => {
+  const s = await fetch('/api/session', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+  if (!s?.required || !s.user) return;
+  $('#who').hidden = false;
+  $('#who').textContent = `👤 ${s.user}`;
+  $('#logoutBtn').hidden = false;
+})();
+$('#logoutBtn').addEventListener('click', async () => {
+  await fetch('/api/logout', { method: 'POST' }).catch(() => {});
+  location.href = '/login.html';
+});
+
+// ── Watchlist: hashtags, topics and sounds pinned with ☆ (saved on the server, shared by everyone signed in) ──
+const watchKey = (kind, key) => `${kind}:${kind === 'tag' ? String(key).toLowerCase().replace(/^#/, '') : key}`;
+const watching = (kind, key) => (state?.watch || []).some((w) => watchKey(w.kind, w.key) === watchKey(kind, key));
+/** How a pinned item is written: "#tA" (as first pinned, not the lowercase key) or the sound's title. */
+const watchName = (w) => (w.kind === 'tag' ? (String(w.label || '').startsWith('#') ? w.label : `#${w.label || w.key}`) : w.label || w.key);
+
+/** An item's place within its own tag's list (the order the dashboard shows), for each list it's on. */
+function placesOf(type, name) {
+  const n = String(name).toLowerCase();
+  const list = state.trends?.[type] || [];
+  const out = [];
+  const seen = new Map();
+  for (const h of list) {
+    const tag = h.tag || '';
+    seen.set(tag, (seen.get(tag) || 0) + 1);
+    if ((h.name || '').toLowerCase() === n) out.push({ tag, place: seen.get(tag), move: h.move, item: h });
+  }
+  return out;
+}
+const LIST_NAMES = { hashtags: 'Hashtags', topics: 'Topics', songs: 'Music library' };
+const tagName = (type, tag) => `${LIST_NAMES[type]}${tag ? ` · ${tag}` : ''}`;
+const placeText = (p) => `#${p.place}${p.move === 'new' ? ' NEW' : p.move > 0 ? ` ▲${p.move}` : p.move < 0 ? ` ▼${-p.move}` : ''}`;
+
+/** Where a pinned item is now: [{ text, move }], and whether it's on any list. */
+function watchStatus(w) {
+  const lines = [];
+  if (w.kind === 'tag') {
+    for (const type of ['hashtags', 'topics']) for (const p of placesOf(type, w.key)) lines.push({ text: `${tagName(type, p.tag)} ${placeText(p)}`, move: p.move });
+    const d = (state.hashtags || []).find((h) => h.name === w.key);
+    if (d) lines.push({ text: `In ${d.videos} video${d.videos === 1 ? '' : 's'}` });
+  } else {
+    const i = (state.sounds || []).findIndex((s) => s.key === w.key);
+    const s = state.sounds?.[i];
+    if (s) {
+      lines.push({ text: [`Sounds #${i + 1}`, s.trendRank && `${s.creativeCenter ? 'TT' : 'MY'} #${s.trendRank}`, s.ytRank && `YT #${s.ytRank}`, s.videos && `${s.videos} videos`].filter(Boolean).join(' · ') });
+      if (s.move === 'new') lines.push({ text: 'NEW in the music library', move: 'new' });
+    }
+  }
+  for (const d of w.dropped || []) lines.push({ text: `Dropped out of ${tagName(d.type, d.tag)}`, dropped: true });
+  return lines;
+}
+
+/** The reminder bar's watchlist lines: pinned items that are new, moved 3+ places, or dropped out. */
+function watchNotes() {
+  const notes = [];
+  for (const w of state.watch || []) {
+    const name = watchName(w);
+    for (const l of watchStatus(w)) {
+      if (l.dropped) notes.push({ ...w, text: `${name}: ${l.text}` });
+      else if (l.move === 'new' || Math.abs(l.move) >= 3) notes.push({ ...w, text: `${name}: ${l.text}` });
+    }
+  }
+  return notes.slice(0, 12);
+}
+
+function renderWatch() {
+  const list = state.watch || [];
+  $('#watchCount').textContent = list.length ? `· ${list.length}` : '';
+  if (!list.length) {
+    $('#watchList').innerHTML = `<p class="muted watch-empty">Nothing pinned yet. To follow something day by day:<br>
+      • <b>Hashtag or topic:</b> click its name in <i>Trending hashtags</i> or <i>This week</i> (or 📈 next to a hashtag in a video), then <b>☆ Watch</b>.<br>
+      • <b>Sound:</b> press <b>☆</b> in its row under <i>Sounds &amp; music</i>.</p>`;
+    return;
+  }
+  $('#watchList').innerHTML = list.map((w) => {
+    const lines = watchStatus(w);
+    const name = watchName(w);
+    return `<div class="wrow">
+      <button type="button" class="wname" data-item="${w.kind}" data-key="${esc(w.key)}" title="History and details">${w.kind === 'sound' ? '♪ ' : ''}${esc(name)}</button>
+      <div class="wstat">${lines.length ? lines.map((l) => `<span class="${l.dropped ? 'down' : l.move === 'new' || l.move > 0 ? 'up' : l.move < 0 ? 'down' : ''}">${esc(l.text)}</span>`).join('') : '<span class="muted">Not in the current lists</span>'}</div>
+      <button type="button" class="x" data-unwatch="${w.kind}" data-key="${esc(w.key)}" title="Unpin" aria-label="Unpin ${esc(name)}">✕</button>
+    </div>`;
+  }).join('');
+}
+
+async function setWatch(item, on) {
+  const r = await postWithPassword('/api/watch', { kind: item.kind, key: item.key, label: item.label, hist: item.hist, on }, on ? 'Watch' : 'Unpin');
+  if (r?.cancelled) return false;
+  if (!r) return toast('Could not reach server'), false;
+  if (r.error) return toast(r.error), false;
+  toast(on ? `★ Watching ${item.label}` : 'Unpinned');
+  // Shown now; the live update that follows says the same.
+  const others = (state.watch || []).filter((w) => watchKey(w.kind, w.key) !== watchKey(item.kind, item.key));
+  state.watch = on ? [...others, { kind: item.kind, key: item.key, label: item.label, hist: item.hist }] : others;
+  render();
+  if ($('#itemDialog').open) showItemWatch();
+  return true;
+}
+/** Everything the pop-up and the pin need about a hashtag/topic name or a dashboard sound key. */
+function itemInfo(kind, key) {
+  if (kind === 'tag') {
+    // Written as in the lists (keys are lowercase).
+    const k = String(key).replace(/^#/, '').toLowerCase();
+    const name = [...(state.trends?.topics || []), ...(state.trends?.hashtags || []), ...(state.hashtags || [])].find((h) => (h.name || '').toLowerCase() === k)?.name
+      || watchName((state.watch || []).find((w) => w.kind === 'tag' && w.key === k) || { kind: 'tag', key: k }).slice(1);
+    return { kind, key: name.toLowerCase(), label: `#${name}`, hist: name.toLowerCase(), url: `https://www.tiktok.com/tag/${encodeURIComponent(name)}` };
+  }
+  const s = (state.sounds || []).find((x) => x.key === key);
+  const w = (state.watch || []).find((x) => x.kind === 'sound' && x.key === key);
+  return { kind, key, label: s ? [s.title, s.author].filter(Boolean).join(' · ') : w?.label || key, hist: s?.histKey || w?.hist || null, url: s?.url || null, sound: s };
+}
+document.addEventListener('click', async (e) => {
+  const star = e.target.closest('[data-watch-sound]');
+  if (star) {
+    const it = itemInfo('sound', star.dataset.watchSound);
+    star.disabled = true;
+    await setWatch(it, !watching('sound', it.key));
+    star.disabled = false;
+    return;
+  }
+  const un = e.target.closest('[data-unwatch]');
+  if (un) return setWatch(itemInfo(un.dataset.unwatch, un.dataset.key), false);
+  const b = e.target.closest('[data-item]');
+  // Ctrl/Shift/middle-click on a hashtag still opens TikTok.
+  if (!b || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+  e.preventDefault();
+  openItem(b.dataset.item === 'songs' ? { kind: 'sound', key: null, hist: b.dataset.key, label: b.dataset.label } : itemInfo(b.dataset.item, b.dataset.key));
+});
+
+// ── The item pop-up: where it is now, its place day by day (chart + table), ☆ Watch ──
+let itemNow = null;
+async function openItem(it) {
+  // From the week's summary a song comes by its library key; find it on the dashboard if it's there.
+  if (it.kind === 'sound' && !it.key && it.hist) {
+    const s = (state.sounds || []).find((x) => x.histKey === it.hist);
+    if (s) it = itemInfo('sound', s.key);
+  }
+  itemNow = it;
+  $('#itemTitle').textContent = it.kind === 'sound' ? `♪ ${it.label}` : it.label;
+  const now = it.kind === 'tag' ? tagPopularity(it.key).lines : it.sound ? [soundPopularity(it.sound)].filter(Boolean) : [];
+  $('#itemNow').innerHTML = now.length ? now.map(esc).join('<br>') : '<span class="muted">Not in the current lists.</span>';
+  $('#itemOpen').hidden = !it.url;
+  if (it.url) $('#itemOpen').href = it.url;
+  showItemWatch();
+  $('#itemChart').innerHTML = '<p class="muted">Loading its history…</p>';
+  $('#itemTable').innerHTML = '';
+  $('#itemTableBox').hidden = true;
+  $('#itemDialog').showModal();
+  if (!it.hist) {
+    $('#itemChart').innerHTML = '<p class="muted">History is kept for the TikTok lists you pull (hashtags, topics and the music library). This sound isn\'t in them.</p>';
+    return;
+  }
+  const r = await fetch(`/api/history?kind=${it.kind}&key=${encodeURIComponent(it.hist)}`, { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
+  if (itemNow !== it) return;
+  if (!r || r.error) return ($('#itemChart').innerHTML = `<p class="muted">${esc(r?.error || 'Could not load the history.')}</p>`);
+  drawHistory(r);
+}
+function showItemWatch() {
+  const it = itemNow;
+  const b = $('#itemWatch');
+  b.hidden = !it?.key;
+  if (!it?.key) return;
+  const on = watching(it.kind, it.key);
+  b.textContent = on ? '★ Watching' : '☆ Watch';
+  b.classList.toggle('primary', on);
+  b.title = on ? 'Click to unpin' : 'Pin it: the Watching panel and the reminder bar follow it';
+}
+$('#itemWatch').addEventListener('click', async () => {
+  const it = itemNow;
+  if (!it?.key) return;
+  $('#itemWatch').disabled = true;
+  const on = !watching(it.kind, it.key);
+  await setWatch(it, on);
+  $('#itemWatch').disabled = false;
+});
+$('#itemClose').addEventListener('click', () => $('#itemDialog').close());
+$('#itemDialog').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+
+/** A line per list the item was on (up to 4): place 1 at the top, a gap when it wasn't on the list, dashes across days not pulled. */
+function drawHistory(h) {
+  const series = h.series.slice().sort((a, b) => b.points.filter((p) => p.place).length - a.points.filter((p) => p.place).length).slice(0, 4);
+  const days = [];
+  for (let d = h.from; d && d <= h.to; d = new Date(Date.parse(d + 'T00:00:00Z') + 864e5).toISOString().slice(0, 10)) days.push(d);
+  if (!series.length) {
+    $('#itemChart').innerHTML = `<p class="muted">${h.archive ? `Not in any TikTok list pulled from ${esc(fmtDay(h.from + 'T12:00:00+08:00'))} to today.` : 'Only today is known: the history needs the backup (GITHUB_TOKEN) on the server.'}</p>`;
+    return;
+  }
+  const W = 640, H = 250, L = 38, R = 120, T = 14, B = 26;
+  const maxPlace = Math.max(5, ...series.flatMap((s) => s.points.map((p) => p.place || 0)));
+  const nice = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000].find((n) => n >= maxPlace) || maxPlace;
+  const x = (day) => L + (days.length < 2 ? (W - L - R) / 2 : (days.indexOf(day) / (days.length - 1)) * (W - L - R));
+  const y = (place) => T + ((place - 1) / Math.max(1, nice - 1)) * (H - T - B);
+  // Round steps (#1, #10, #20…), at most 5 of them.
+  const step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find((v) => nice / v <= 5) || nice;
+  const ticks = [1, ...Array.from({ length: Math.floor(nice / step) }, (_, i) => (i + 1) * step)].filter((v, i, a) => a.indexOf(v) === i);
+  const name = (s) => tagName(s.type, s.tag);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Place by day for ${esc(h.label || '')}. Place 1 is the top.">`;
+  for (const t of ticks) svg += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}"/><text class="ax" x="${L - 6}" y="${y(t) + 4}" text-anchor="end">#${t}</text>`;
+  // A date under every day for a week, every few days for longer, counted back from today.
+  const every = Math.max(1, Math.ceil(days.length / 8));
+  days.forEach((d, i) => {
+    if ((days.length - 1 - i) % every) return;
+    svg += `<text class="ax" x="${x(d)}" y="${H - 6}" text-anchor="middle">${esc(fmtDay(d + 'T12:00:00+08:00'))}</text>`;
+  });
+  const labels = [];
+  series.forEach((s, i) => {
+    const c = `var(--s${i + 1})`;
+    const pts = s.points;
+    for (let k = 1; k < pts.length; k++) {
+      const a = pts[k - 1], b = pts[k];
+      if (!a.place || !b.place) continue;
+      const gap = days.indexOf(b.day) - days.indexOf(a.day) > 1;
+      svg += `<line x1="${x(a.day)}" y1="${y(a.place)}" x2="${x(b.day)}" y2="${y(b.place)}" stroke="${c}" stroke-width="2" stroke-linecap="round"${gap ? ' stroke-dasharray="4 4"' : ''}/>`;
+    }
+    for (const p of pts) if (p.place) svg += `<circle cx="${x(p.day)}" cy="${y(p.place)}" r="4" fill="${c}" class="dot"/>`;
+    const last = [...pts].reverse().find((p) => p.place);
+    if (last) labels.push({ y: y(last.place), x: x(last.day), text: `${name(s)} #${last.place}`, c });
+  });
+  // Direct labels at each line's last point, nudged apart so they don't overlap.
+  labels.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < labels.length; i++) labels[i].y = Math.max(labels[i].y, labels[i - 1].y + 14);
+  for (const l of labels) svg += `<text class="lbl" x="${W - R + 8}" y="${l.y + 4}">${esc(l.text.length > 22 ? l.text.slice(0, 21) + '…' : l.text)}</text>`;
+  svg += `<line class="cross" id="hxCross" x1="0" x2="0" y1="${T}" y2="${H - B}" visibility="hidden"/>`;
+  svg += `<rect class="hit" x="${L - 10}" y="0" width="${W - L - R + 20}" height="${H}"/></svg>`;
+  const legend = series.length > 1 ? `<div class="vlegend">${series.map((s, i) => `<span><i style="background:var(--s${i + 1})"></i>${esc(name(s))}</span>`).join('')}</div>` : `<div class="vlegend one">${esc(name(series[0]))}</div>`;
+  const pulled = (s) => s.points.length;
+  $('#itemChart').innerHTML = `${legend}<div class="vwrap">${svg}<div class="vtip" id="hxTip" hidden></div></div>
+    <p class="muted vnote">Place within each list on the days it was pulled, ${esc(fmtDay(h.from + 'T12:00:00+08:00'))} to today. #1 is the top. A gap: not on the list that day. Dashes: days the list wasn't pulled. ${series.map((s) => `${esc(name(s))}: pulled ${pulled(s)} day${pulled(s) === 1 ? '' : 's'}`).join(' · ')}.</p>`;
+  // Hover: the nearest day, every line's place on it.
+  const svgEl = $('#itemChart svg');
+  const tip = $('#hxTip');
+  const cross = $('#hxCross');
+  svgEl.addEventListener('mousemove', (e) => {
+    const box = svgEl.getBoundingClientRect();
+    const vx = ((e.clientX - box.left) / box.width) * W;
+    const day = days.reduce((best, d) => (Math.abs(x(d) - vx) < Math.abs(x(best) - vx) ? d : best), days[0]);
+    cross.setAttribute('x1', x(day));
+    cross.setAttribute('x2', x(day));
+    cross.setAttribute('visibility', 'visible');
+    tip.hidden = false;
+    tip.innerHTML = `<b>${esc(fmtDay(day + 'T12:00:00+08:00'))}</b>${series.map((s, i) => {
+      const p = s.points.find((q) => q.day === day);
+      return `<div><i style="background:var(--s${i + 1})"></i>${esc(name(s))}: ${p ? (p.place ? `#${p.place} of ${p.of}${p.views ? ` · ${fmt(p.views)}` : ''}` : 'not on the list') : '<span class="muted">not pulled</span>'}</div>`;
+    }).join('')}`;
+    const px = (x(day) / W) * box.width;
+    tip.style.left = `${Math.min(px + 12, box.width - tip.offsetWidth - 4)}px`;
+  });
+  svgEl.addEventListener('mouseleave', () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); });
+  // The same as a table.
+  const rows = days.filter((d) => series.some((s) => s.points.some((p) => p.day === d))).reverse();
+  $('#itemTable').innerHTML = `<table><thead><tr><th>Day</th>${series.map((s) => `<th>${esc(name(s))}</th>`).join('')}</tr></thead><tbody>${rows.map((d) => `<tr><td>${esc(fmtDay(d + 'T12:00:00+08:00'))}</td>${series.map((s) => {
+    const p = s.points.find((q) => q.day === d);
+    return `<td>${p ? (p.place ? `#${p.place} of ${p.of}` : 'not on list') : '–'}</td>`;
+  }).join('')}</tr>`).join('')}</tbody></table>`;
+  $('#itemTableBox').hidden = false;
+}
+
+// ── This week: climbers, fallers, most consistent, new arrivals, dropped out (from the archive) ──
+let weekly = null;
+let weeklyFor = '';
+let weeklyLoading = false;
+async function loadWeekly() {
+  // Again after each import (or tag change), and on a new day.
+  const key = `${myDayOf()}|${Object.values(state.trends?.imports || {}).map((m) => `${m.importedAt}:${(m.tags || []).map((t) => t.tag + t.at).join()}`).join('|')}`;
+  if (key === weeklyFor || weeklyLoading) return renderWeekly();
+  weeklyLoading = true;
+  // The server works it out a moment after an import.
+  if (weeklyFor) await new Promise((r) => setTimeout(r, 2500));
+  const r = await fetch('/api/weekly', { cache: 'no-store' }).then((x) => (x.status === 401 ? toLogin() : x.json())).catch(() => null);
+  weeklyLoading = false;
+  if (r && !r.error) { weekly = r; weeklyFor = key; }
+  else if (!weekly) weekly = { error: r?.error || 'Could not load the week.' };
+  renderWeekly();
+}
+const WEEK_TYPES = [['topics', 'Topics'], ['hashtags', 'Hashtags'], ['songs', 'Music library']];
+function renderWeekly() {
+  const el = $('#week');
+  if (!weekly) return (el.innerHTML = '<p class="muted">Loading the week…</p>');
+  if (weekly.error) return (el.innerHTML = `<p class="muted">${esc(weekly.error)}</p>`);
+  const has = (t) => weekly.lists?.[t]?.length;
+  if (!has(ui.weekType)) ui.weekType = WEEK_TYPES.find(([t]) => has(t))?.[0] || 'topics';
+  $('#weekType').innerHTML = WEEK_TYPES.map(([t, label]) => `<button type="button" data-v="${t}" class="${ui.weekType === t ? 'on' : ''}${has(t) ? '' : ' none'}">${label}</button>`).join('');
+  $('#weekRange').textContent = `· ${fmtDay(weekly.from + 'T12:00:00+08:00')} – ${fmtDay(weekly.to + 'T12:00:00+08:00')}`;
+  const tags = weekly.lists?.[ui.weekType] || [];
+  const sel = $('#weekTag');
+  sel.hidden = tags.length < 2;
+  sel.innerHTML = `<option value="">All categories</option>${tags.map((t) => `<option value="${esc(t.tag)}">${esc(t.tag || 'No tag')} · ${t.pulls} pull${t.pulls === 1 ? '' : 's'}</option>`).join('')}`;
+  if (!tags.some((t) => t.tag === ui.weekTag)) ui.weekTag = '';
+  sel.value = ui.weekTag;
+  const chosen = ui.weekTag ? tags.filter((t) => t.tag === ui.weekTag) : tags;
+  const usable = chosen.filter((t) => t.pulls > 1);
+  if (!usable.length) {
+    const sofar = chosen.map((t) => `${t.tag || 'No tag'} (${fmtDay(t.lastDay + 'T12:00:00+08:00')})`).join(', ');
+    el.innerHTML = `<p class="muted">The week's summary compares a list's first and last pull this week, so it needs the same list pulled on two different days.${sofar ? ` So far, pulled on one day only: ${esc(sofar)}.` : ' Nothing pulled this week yet.'}${weekly.archive ? '' : ' (The earlier days come from the backup, which isn\'t set up on this server.)'}</p>`;
+    return;
+  }
+  const all = usable.length > 1;
+  const pick = (k, sort, keep = () => true) => usable.flatMap((t) => t[k].map((x) => ({ ...x, tag: t.tag }))).filter(keep).sort(sort).slice(0, 10);
+  // A move of one place is mostly another item passing by, so climbers and fallers start at 2.
+  const big = (x) => Math.abs(x.by) >= 2;
+  const boxes = [
+    ['▲ Biggest climbers', pick('up', (a, b) => b.by - a.by, big), (x) => `<b class="mv up">▲${x.by}</b> <span class="muted">now #${x.place}</span>`],
+    ['▼ Biggest fallers', pick('down', (a, b) => a.by - b.by, big), (x) => `<b class="mv down">▼${-x.by}</b> <span class="muted">now #${x.place}</span>`],
+    ['🔁 Most consistent', pick('steady', (a, b) => b.count / (usable.find((t) => t.tag === b.tag)?.pulls || 1) - a.count / (usable.find((t) => t.tag === a.tag)?.pulls || 1) || a.avg - b.avg),
+      (x) => `<span class="muted">${x.count}/${usable.find((t) => t.tag === x.tag)?.pulls} pulls · avg #${x.avg}</span>`],
+    ['✨ New arrivals', pick('arrivals', (a, b) => a.place - b.place), (x) => `<span class="muted">#${x.place}</span>`],
+    ['👋 Dropped out', pick('dropped', (a, b) => a.place - b.place), (x) => `<span class="muted">was #${x.place}</span>`],
+  ];
+  const kind = ui.weekType === 'songs' ? 'songs' : 'tag';
+  el.innerHTML = `<p class="muted wnote">${usable.map((t) => `${esc(t.tag || 'No tag')}: ${t.pulls} pulls, ${esc(fmtDay(t.firstDay + 'T12:00:00+08:00'))} vs ${esc(fmtDay(t.lastDay + 'T12:00:00+08:00'))}`).join(' · ')}. Climbers and fallers moved 2+ places. Click a name for its history.</p>
+    <div class="wgrid">${boxes.map(([title, list, val]) => `<div class="wbox"><h3>${title}</h3>${list.length ? `<ol>${list.map((x) => `<li><button type="button" class="wname" data-item="${kind}" data-key="${esc(kind === 'tag' ? x.label : x.key)}" data-label="${esc(x.label)}">${esc(kind === 'tag' ? '#' + x.label : x.label)}</button>${all && x.tag ? `<small class="muted">${esc(x.tag)}</small>` : ''}<span class="wval">${val(x)}</span></li>`).join('')}</ol>` : '<p class="muted">None.</p>'}</div>`).join('')}</div>`;
+}
+$('#weekType').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) { ui.weekType = b.dataset.v; ui.weekTag = ''; saveUi(); renderWeekly(); } });
+$('#weekTag').addEventListener('change', (e) => { ui.weekTag = e.target.value; saveUi(); renderWeekly(); });
+
+// ── Downloads: the lists as Excel files for reports (whatever the filters show, every row, not just the top) ──
+// A real .xlsx, built here: a zip (stored, not compressed) of the few XML parts Excel needs.
+// Bold header row that stays put when scrolling, filter arrows, fitted column widths,
+// numbers as numbers (1,234,567) and clickable links.
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function zipStore(files) {
+  const enc = new TextEncoder();
+  const d = new Date();
+  const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, text] of files) {
+    const nameB = enc.encode(name);
+    const data = enc.encode(text);
+    const crc = crc32(data);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    [[4, 20], [6, 0x0800], [8, 0], [10, time], [12, date], [26, nameB.length]].forEach(([o, v]) => local.setUint16(o, v, true));
+    [[14, crc], [18, data.length], [22, data.length]].forEach(([o, v]) => local.setUint32(o, v, true));
+    const cen = new DataView(new ArrayBuffer(46));
+    cen.setUint32(0, 0x02014b50, true);
+    [[4, 20], [6, 20], [8, 0x0800], [10, 0], [12, time], [14, date], [28, nameB.length]].forEach(([o, v]) => cen.setUint16(o, v, true));
+    [[16, crc], [20, data.length], [24, data.length], [42, offset]].forEach(([o, v]) => cen.setUint32(o, v, true));
+    parts.push(local, nameB, data);
+    central.push(cen, nameB);
+    offset += 30 + nameB.length + data.length;
+  }
+  const size = central.reduce((n, b) => n + b.byteLength, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.length, true);
+  end.setUint16(10, files.length, true);
+  end.setUint32(12, size, true);
+  end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+const XLSX_NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+const XLSX_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+// Styles: 0 plain, 1 header (bold white on blue), 2 number 1,234, 3 link (blue, underlined).
+const XLSX_STYLES = `${XML_HEAD}<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<fonts count="3"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font><font><u/><sz val="11"/><color rgb="FF0563C1"/><name val="Calibri"/><family val="2"/></font></fonts>
+<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF2F5597"/><bgColor indexed="64"/></patternFill></fill></fills>
+<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+function xlsxBlob(sheetName, rows) {
+  // Characters XML can't hold are dropped; & < > " are escaped.
+  const x = (v) => String(v).replace(/[^\t\n\r -퟿-�\u{10000}-\u{10FFFF}]/gu, '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const col = (i) => { let s = ''; for (let n = i + 1; n; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
+  const isLink = (v) => typeof v === 'string' && /^https?:\/\/\S+$/.test(v);
+  const links = [];
+  const widths = rows[0].map(() => 6);
+  const body = rows.map((r, ri) => `<row r="${ri + 1}">${r.map((v, ci) => {
+    if (v == null || v === '') return '';
+    const ref = col(ci) + (ri + 1);
+    const num = typeof v === 'number' && Number.isFinite(v);
+    // Links show without https:// so the column stays readable; the click still goes to the full address.
+    const shown = num ? v.toLocaleString('en') : isLink(v) && ri ? v.replace(/^https?:\/\//, '') : String(v);
+    widths[ci] = Math.max(widths[ci], Math.min(ri ? 60 : 40, shown.length + 2));
+    if (ri === 0) return `<c r="${ref}" s="1" t="inlineStr"><is><t>${x(v)}</t></is></c>`;
+    if (num) return `<c r="${ref}" s="2"><v>${v}</v></c>`;
+    if (isLink(v)) {
+      links.push(v);
+      return `<c r="${ref}" s="3" t="inlineStr"><is><t>${x(shown)}</t></is></c>`;
+    }
+    return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`;
+  }).join('')}</row>`).join('');
+  // Link refs, in the same order as the links list.
+  const linkRefs = [];
+  rows.forEach((r, ri) => ri && r.forEach((v, ci) => isLink(v) && linkRefs.push(col(ci) + (ri + 1))));
+  const lastCol = col(rows[0].length - 1);
+  const sheet = `${XML_HEAD}<worksheet ${XLSX_NS}><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`
+    + `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
+    + `<sheetData>${body}</sheetData><autoFilter ref="A1:${lastCol}${rows.length}"/>`
+    + (links.length ? `<hyperlinks>${linkRefs.map((ref, i) => `<hyperlink ref="${ref}" r:id="rId${i + 1}"/>`).join('')}</hyperlinks>` : '')
+    + '</worksheet>';
+  const name = x(sheetName.replace(/[\\/?*[\]:]/g, ' ').slice(0, 31));
+  const rels = (list) => `${XML_HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${list.join('')}</Relationships>`;
+  return zipStore([
+    ['[Content_Types].xml', `${XML_HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
+    ['_rels/.rels', rels([`<Relationship Id="rId1" Type="${XLSX_REL}/officeDocument" Target="xl/workbook.xml"/>`])],
+    ['xl/workbook.xml', `${XML_HEAD}<workbook ${XLSX_NS}><sheets><sheet name="${name}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'${name.replace(/'/g, "''")}'!$A$1:$${lastCol}$${rows.length}</definedName></definedNames></workbook>`],
+    ['xl/_rels/workbook.xml.rels', rels([`<Relationship Id="rId1" Type="${XLSX_REL}/worksheet" Target="worksheets/sheet1.xml"/>`, `<Relationship Id="rId2" Type="${XLSX_REL}/styles" Target="styles.xml"/>`])],
+    ['xl/worksheets/sheet1.xml', sheet],
+    ...(links.length ? [['xl/worksheets/_rels/sheet1.xml.rels', rels(links.map((u, i) => `<Relationship Id="rId${i + 1}" Type="${XLSX_REL}/hyperlink" Target="${x(u)}" TargetMode="External"/>`))]] : []),
+    ['xl/styles.xml', XLSX_STYLES],
+  ]);
+}
+function downloadXlsx(name, rows) {
+  const file = `${name}-${myDayOf()}.xlsx`;
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(xlsxBlob(name, rows)), download: file });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast(`⬇ ${file}: ${rows.length - 1} rows`);
+}
+const moveText = (m) => (m === 'new' ? 'new' : m > 0 ? `up ${m}` : m < 0 ? `down ${-m}` : '');
+const myTime = (iso) => (iso ? new Date(iso).toLocaleString('en-GB', { timeZone: 'Asia/Kuala_Lumpur', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+
+$('#tagsCsv').addEventListener('click', () => {
+  const p = ui.tagPlatform;
+  const tiktokToo = p === 'all' || p === 'tiktok';
+  const pick = ttTag();
+  const rows = [['List', 'Category', 'Place', 'Hashtag or topic', 'Views', 'Posts', 'Videos', 'Movement', 'Pulled (MYT)', 'Watching', 'Link']];
+  for (const [type, listName] of [['hashtags', 'TikTok trending hashtags'], ['topics', 'TikTok One trending topics']]) {
+    if (!tiktokToo) continue;
+    const list = state.trends?.[type] || [];
+    const place = new Map();
+    const counts = new Map();
+    for (const h of list) { const t = h.tag || ''; counts.set(t, (counts.get(t) || 0) + 1); place.set(h, counts.get(t)); }
+    for (const h of byMove(list.filter((x) => !pick || (x.tag || '') === pick))) {
+      rows.push([listName, h.tag || '', place.get(h), h.name, h.views || '', h.posts || '', '', moveText(h.move), myTime(h.pulledAt), watching('tag', h.name) ? 'yes' : '', `https://www.tiktok.com/tag/${encodeURIComponent(h.name)}`]);
+    }
+  }
+  const derived = byPlatformCount(p === 'all' ? state.hashtags || [] : (state.hashtags || []).filter((h) => h.platforms?.includes(p)), p);
+  derived.forEach((h, i) => {
+    const on = onPlatform(h, p);
+    rows.push([`In trending videos (${p === 'all' ? (h.platforms || []).map((x) => PLATFORM_NAMES[x]).join(' + ') : PLATFORM_NAMES[p]})`, '', i + 1, h.name, on.views || '', '', on.videos, '', '', watching('tag', h.name) ? 'yes' : '', `https://www.tiktok.com/tag/${encodeURIComponent(h.name)}`]);
+  });
+  if (rows.length < 2) return toast('Nothing to download with these filters.');
+  downloadXlsx('hashtags', rows);
+});
+$('#soundsCsv').addEventListener('click', () => {
+  const p = ui.soundPlatform;
+  const ofKind = (state.sounds || []).filter((s) => ui.soundKind === 'all' || s.kind === ui.soundKind);
+  const list = byPlatformCount(p === 'all' ? ofKind : ofKind.filter((s) => s.platforms?.includes(p)), p);
+  const rows = [['Place', 'Title', 'Artist', 'Kind', 'Platforms', 'TikTok rank', 'YouTube rank', 'Videos', 'Views', 'Movement', 'Watching', 'Link']];
+  list.forEach((s, i) => {
+    const on = onPlatform(s, p);
+    rows.push([i + 1, s.title, s.author || '', s.original ? 'Original / SFX' : 'Music', (s.platforms || []).map((x) => PLATFORM_NAMES[x]).join(' + '), s.trendRank || '', s.ytRank || '', on.videos || '', on.views || '', moveText(s.move), watching('sound', s.key) ? 'yes' : '', s.url || s.examples?.[0]?.url || '']);
+  });
+  if (rows.length < 2) return toast('Nothing to download with these filters.');
+  downloadXlsx('sounds', rows);
+});
 
 connect();
