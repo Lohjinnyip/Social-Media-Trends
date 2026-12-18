@@ -279,6 +279,24 @@ dialog.vid .vid-actions a.btn { text-decoration: none; }
 .htag.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .tag-head { font-size: 12.5px; font-weight: 600; margin: 10px 0 6px; }
 .tag-head:first-child { margin-top: 0; }
+/* "Not updated today" reminder for the daily TikTok pulls */
+.remind { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 12px 24px 0; padding: 9px 12px 9px 14px; font-size: 13px;
+  background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: 10px; }
+.remind[hidden] { display: none; }
+.remind .ri { white-space: nowrap; }
+.remind .ri .muted { white-space: normal; }
+.remind a { color: var(--accent); font-weight: 600; }
+.remind .x { margin-left: auto; background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 14px; padding: 2px 4px; }
+@media (max-width: 760px) { .remind { margin-left: 16px; margin-right: 16px; } .remind .ri { white-space: normal; } }
+/* Movement since the previous pull: NEW, ▲ up, ▼ down */
+.mv { font-size: 10px; font-weight: 700; margin-left: 5px; letter-spacing: .02em; }
+.mv.new { color: var(--ok); }
+.mv.up { color: var(--ok); }
+.mv.down { color: var(--err); }
+.tag.mvnew { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.mvsum { font-weight: 500; color: var(--muted); font-size: 11.5px; text-transform: none; letter-spacing: 0; cursor: help; }
+.mvline { font-size: 11.5px; margin: -4px 0 8px; }
+.seg.mvseg { margin: 0 0 10px; }
 /* "Show all N" / "Show less" at the end of a list */
 .morebtn { cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; color: var(--accent, inherit); background: none; border: 1px dashed var(--line); border-radius: 999px; padding: 4px 10px; }
 .morebtn:hover { background: var(--panel-2); }

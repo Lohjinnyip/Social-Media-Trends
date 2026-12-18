@@ -65,6 +65,8 @@ How it works:
 - The bookmark only reads the list already on your screen. It doesn't log in, call TikTok's servers or run in the background.
 - It opens `/import.html` on your dashboard with the list attached, and that page saves it to `data/tiktok-import.json`. Imports survive restarts.
 - Imported hashtags and creators appear in the hashtags panel (each list shows its top part; *Show all* opens the rest). Songs appear under *Sounds & music*, with "original sound" entries filed under *Original / SFX*. Videos appear in the TikTok video grid.
+- **Movement since the previous pull.** Hashtags, topics and songs are compared with the same list (and the same tag, e.g. *Games*) from the last pull on an earlier day, read from the monthly archive. Chips show **NEW**, **▲ n** or **▼ n**, where places are counted among the items on both lists, so an item rises only by passing others. Each list shows "vs 17 Dec: 12 new · 3 ▲ · 5 ▼ · 4 dropped" (hover for the dropped names), and *New / Rising / Falling* filters the TikTok lists. This needs the gist backup (`GITHUB_TOKEN`), and starts once a list has been pulled on two different days.
+- **Daily reminder.** A bar under the status strip lists the TikTok pulls not done today (Malaysia time): TikTok One topics, Creative Center hashtags, and the Commercial Music Library when it was saved for a region other than Malaysia or is over a week old. ✕ hides it until the next day.
 - Each list type keeps its latest import.
 - The bookmark sends raw text and links. The dashboard does the parsing in `server/providers/tiktokImport.js`, so if TikTok changes its page, that parser can be fixed without reinstalling the bookmark. The last raw capture is kept in the same file to help with that.
 - If `REFRESH_PASSWORD` is set, importing asks for it too. The import page remembers it in that browser after it works once.
@@ -174,6 +176,7 @@ Every setting is documented in [`.env.example`](.env.example). The most useful o
 ```
 server/
   index.js            Express server: scheduler, cache, SSE live stream, media proxy
+  trendMoves.js       Day-on-day movement of the TikTok lists (NEW / up / down), from the monthly archive
   config.js           Reads .env
   providers/
     apify.js          Starts an Apify actor and waits for its dataset

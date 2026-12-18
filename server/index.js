@@ -19,6 +19,7 @@ import { costSummary } from './cost.js';
 import { createGistBackup } from './providers/gistBackup.js';
 import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLikeVideos, isShown, IMPORT_TYPES, BOOKMARK_VERSION, myDay, tagOf, cleanTag, CATEGORIES } from './providers/tiktokImport.js';
 import { scoreVideo } from './providers/util.js';
+import { createTrendMoves, MOVE_TYPES } from './trendMoves.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const CACHE_FILE = process.env.CACHE_FILE || path.join(ROOT, 'data', 'cache.json');
@@ -26,7 +27,17 @@ const IMPORT_FILE = process.env.TIKTOK_IMPORT_FILE || path.join(ROOT, 'data', 't
 // Lists you send from TikTok Creative Center with the "Send to Social Pulse" bookmark.
 const backup = createGistBackup(config.importBackup);
 const imports = createImportStore(IMPORT_FILE, backup);
-const imported = (type) => imports.get()[type]?.items || [];
+// Day-on-day movement of the TikTok lists (new / up / down since the previous pull), from the monthly archive.
+const moves = createTrendMoves(backup, () => imports.get(), () => broadcast());
+/** An imported list's items; hashtags, topics and songs carry `move` ('new' or places moved) when they changed. */
+const imported = (type) => {
+  const items = imports.get()[type]?.items || [];
+  if (!MOVE_TYPES.includes(type)) return items;
+  return items.map((it) => {
+    const move = moves.of(type, it);
+    return move === undefined ? it : { ...it, move };
+  });
+};
 
 // ── Sources ──────────────────────────────────────────────────────────
 const SOURCES = {
@@ -158,6 +169,7 @@ function aggregateSounds(videos) {
     const e = map.get(key) || { ...t, key, platforms: ['tiktok'], videos: 0, totalViews: 0, examples: [] };
     e.trendRank ??= t.rank;
     e.creativeCenter = true;
+    e.move ??= t.move;
     e.cover ||= t.cover;
     e.url ||= t.url;
     map.set(key, e);
@@ -269,6 +281,10 @@ function snapshot() {
       hashtags: data.tiktokTrends.payload?.hashtags?.length ? data.tiktokTrends.payload.hashtags : imported('hashtags'),
       topics: imported('topics'),
       creators: imported('creators'),
+      // Per list and tag: compared with which earlier pull, and how many items are new, up, down or dropped.
+      moves: moves.groups(),
+      // TikTok One's audience categories, for the "not pulled today" reminder.
+      categories: CATEGORIES,
       // When each Creative Center list was last imported, and for which region/period.
       imports: Object.fromEntries(IMPORT_TYPES.filter((t) => imports.get()[t]).map((t) => {
         const { importedAt, region, period, items, pulls } = imports.get()[t];
@@ -429,6 +445,7 @@ app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPas
     const { items, total, pulls, at } = await imports.save(payload, type, tag);
     if (at) saved.push({ type, at });
     backupView = null;
+    moves.refresh();
     if (!items.length) return res.status(422).json({ error: `Could not read any ${type} from that page.`, type, detected });
     console.log(`[tiktok import] ${items.length} ${type} (${payload.region || 'region unknown'})`);
     broadcast();
@@ -456,6 +473,7 @@ app.post('/api/import/tiktok/tag', express.json({ limit: '4kb' }), requireRefres
   }
   if (!changed) return res.status(404).json({ error: 'That import is no longer in the list.' });
   backupView = null;
+  moves.refresh();
   console.log(`[tiktok import] tagged ${changed} pull(s) as ${tag || '(no tag)'}`);
   broadcast();
   res.json({ tag, changed });
@@ -468,6 +486,7 @@ app.post('/api/import/tiktok/untag', express.json({ limit: '4kb' }), requireRefr
   const pulls = await imports.untag(tag);
   if (!pulls) return res.status(404).json({ error: `No pulls have the tag "${tag}".` });
   backupView = null;
+  moves.refresh();
   console.log(`[tiktok import] removed the tag ${tag} from ${pulls} pull(s)`);
   broadcast();
   res.json({ tag, pulls });
@@ -581,6 +600,8 @@ app.get('/api/media', async (req, res) => {
 
 await loadCache();
 await imports.load();
+// In the background: reading earlier days from GitHub shouldn't hold up startup.
+moves.run();
 schedule();
 app.listen(config.port, () => {
   console.log(`\nMalaysia Social Pulse → http://localhost:${config.port}`);

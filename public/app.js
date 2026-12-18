@@ -31,7 +31,7 @@ function until(iso) {
 
 // ── State ────────────────────────────────────────────────────────────
 let state = null;
-const ui = { platform: 'all', sort: 'score', ttTag: '', soundKind: 'all', soundPlatform: 'all', tagPlatform: 'all', lang: 'all', tab: 'social', jobSource: 'all', jobQuery: 'all', jobSort: 'newest' };
+const ui = { platform: 'all', sort: 'score', ttTag: '', soundKind: 'all', soundPlatform: 'all', tagPlatform: 'all', tagMove: 'all', lang: 'all', tab: 'social', jobSource: 'all', jobQuery: 'all', jobSort: 'newest' };
 let jobSearch = '';
 const seenNews = new Set();
 let firstNewsLoad = true;
@@ -83,6 +83,73 @@ function importLabel(type) {
   if (!m) return '';
   return [m.region || 'region not shown', m.period && `${m.period} days`, m.pulls > 1 && `${m.pulls} pulls stacked`, `imported ${ago(m.importedAt)}`].filter(Boolean).join(' · ');
 }
+
+// ── Day-on-day movement and the daily-pull reminder ──
+/** "2026-12-18": the day in Malaysia, which is when the daily lists turn over. */
+const myDayOf = (iso = new Date()) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
+const fmtDay = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Kuala_Lumpur' });
+const moveBadge = (m) => (m === 'new' ? '<b class="mv new">NEW</b>' : m > 0 ? `<b class="mv up">▲${m}</b>` : m < 0 ? `<b class="mv down">▼${-m}</b>` : '');
+const moveTitle = (m) => (m === 'new' ? 'New since the previous pull' : m > 0 ? `Up ${m} place${m === 1 ? '' : 's'} since the previous pull` : m < 0 ? `Down ${-m} place${m === -1 ? '' : 's'} since the previous pull` : '');
+/** "vs 17 Dec: 12 new · 40 ▲ · 35 ▼ · 18 dropped", with the dropped names on hover. */
+function moveSummary(type, tag) {
+  const g = state.trends?.moves?.[type]?.[tag || ''];
+  if (!g) return '';
+  const parts = [g.new && `${g.new} new`, g.up && `${g.up} ▲`, g.down && `${g.down} ▼`, g.dropped && `${g.dropped} dropped`].filter(Boolean);
+  const title = `Compared with the pull of ${fmtDay(g.since)}.${g.dropped ? `\nDropped off: ${g.droppedTop.join(', ')}${g.dropped > g.droppedTop.length ? ', …' : ''}` : ''}`;
+  return `<span class="mvsum" title="${esc(title)}">vs ${esc(fmtDay(g.since))}: ${parts.join(' · ') || 'no change'}</span>`;
+}
+/** The New / Rising / Falling buttons: which items of the TikTok lists to show. */
+const MOVE_FILTERS = { new: (h) => h.move === 'new', up: (h) => h.move > 0, down: (h) => h.move < 0 };
+function byMove(list) {
+  const f = MOVE_FILTERS[ui.tagMove];
+  if (!f) return list;
+  const out = list.filter(f);
+  if (ui.tagMove === 'up') out.sort((a, b) => b.move - a.move);
+  if (ui.tagMove === 'down') out.sort((a, b) => a.move - b.move);
+  return out;
+}
+
+/** Which daily TikTok pulls haven't been done today (Malaysia time). Hidden until tomorrow with ✕. */
+function renderReminder() {
+  const el = $('#pullReminder');
+  const today = myDayOf();
+  const imp = state.trends?.imports || {};
+  const when = (iso) => (iso ? `last updated ${fmtDay(iso)} (${ago(iso)})` : 'never pulled');
+  const notMY = (r) => r && !/^(my|malaysia)$/i.test(String(r).trim());
+  const items = [];
+  const topics = imp.topics;
+  if (!topics || myDayOf(topics.importedAt) !== today) {
+    const tags = topics?.tags || [];
+    const never = (state.trends?.categories || []).filter((c) => !tags.some((t) => t.tag === c));
+    const title = [tags.length && `Last pulls: ${tags.map((t) => `${t.tag} ${fmtDay(t.at)}`).join(', ')}`, never.length && `Never pulled: ${never.join(', ')}`].filter(Boolean).join('\n');
+    items.push({ name: 'TikTok One topics & videos', note: when(topics?.importedAt), url: CC_PAGES.insight, title });
+  }
+  const tags = imp.hashtags;
+  if (!tags || myDayOf(tags.importedAt) !== today || notMY(tags.region)) {
+    items.push({ name: 'Creative Center hashtags', note: notMY(tags?.region) && myDayOf(tags.importedAt) === today ? `saved with region ${tags.region}, not Malaysia` : when(tags?.importedAt), url: CC_PAGES.hashtags });
+  }
+  // The music library isn't a daily chart: flag a pull for another region, or one over a week old.
+  const songs = imp.songs;
+  if (!songs || notMY(songs.region) || Date.now() - Date.parse(songs.importedAt) > 7 * 864e5) {
+    items.push({ name: 'Commercial Music Library', note: notMY(songs?.region) ? `saved with region ${songs.region}, not Malaysia` : when(songs?.importedAt), url: CC_PAGES.music });
+  }
+  const hidden = localStorage.getItem('pulse-remind-hide') === today;
+  el.hidden = !items.length || hidden;
+  if (el.hidden) return;
+  el.innerHTML = `<b>📅 TikTok lists to update</b>${items.map((x) => `<span class="ri"${x.title ? ` title="${esc(x.title)}"` : ''}>${esc(x.name)} <span class="muted">· ${esc(x.note)}</span> <a href="${esc(x.url)}" target="_blank" rel="noopener">Open ↗</a></span>`).join('')}<button type="button" class="x" data-remind-hide title="Hide until tomorrow" aria-label="Hide until tomorrow">✕</button>`;
+}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-remind-hide]')) return;
+  try { localStorage.setItem('pulse-remind-hide', myDayOf()); } catch {}
+  renderReminder();
+});
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('#hashtags [data-move]');
+  if (!b) return;
+  ui.tagMove = b.dataset.move;
+  saveUi();
+  render();
+});
 
 // ── TikTok tags: the audience category each import was pulled for (e.g. "Games"), so lists don't mix ──
 /** Every tag in the imported lists, newest pull first. */
@@ -438,6 +505,7 @@ function renderSounds() {
         <div class="smeta">
           ${s.trendRank ? `<span class="tag hot">${s.creativeCenter ? 'TT' : 'MY'} #${s.trendRank}</span>` : ''}
           ${s.ytRank ? `<span class="tag hot">YT MY #${s.ytRank}</span>` : ''}
+          ${s.move === 'new' ? '<span class="tag mvnew" title="New in the music library since the previous pull">NEW</span>' : ''}
           ${s.original ? '<span class="tag orig">Original / SFX</span>' : ''}
           ${(s.platforms || []).map((p) => `<span class="tag ${{ instagram: 'ig', youtube: 'yt', tiktok: 'tt' }[p]}">${{ instagram: 'IG', youtube: 'YT', tiktok: 'TT' }[p]}</span>`).join('')}
           ${esc(s.author || '')}
@@ -466,18 +534,30 @@ function renderHashtags() {
   const derived = byPlatformCount(p === 'all' ? allDerived : allDerived.filter((h) => h.platforms?.includes(p)), p);
   let html = '';
   const tagList = (key, list, max = 30) => `<div class="tags">${capped(key, list, max).map((h) =>
-    `<a class="htag official" target="_blank" rel="noopener"${h.category ? ` title="${esc(h.category)}"` : ''} href="https://www.tiktok.com/tag/${encodeURIComponent(h.name)}">#${esc(h.name)}${h.posts ? `<small>${fmt(h.posts)} posts</small>` : h.views ? `<small>${fmt(h.views)} views</small>` : ''}</a>`).join('')}${moreBtn(key, list.length, max)}</div>`;
+    `<a class="htag official" target="_blank" rel="noopener"${h.category || h.move ? ` title="${esc([h.category, moveTitle(h.move)].filter(Boolean).join(' · '))}"` : ''} href="https://www.tiktok.com/tag/${encodeURIComponent(h.name)}">#${esc(h.name)}${moveBadge(h.move)}${h.posts ? `<small>${fmt(h.posts)} posts</small>` : h.views ? `<small>${fmt(h.views)} views</small>` : ''}</a>`).join('')}${moreBtn(key, list.length, max)}</div>`;
   // Tagged imports (TikTok One's audience categories) get one group per tag, or only the chosen tag.
   const tagged = (title, list, type) => {
     const tags = state.trends.imports?.[type]?.tags || [];
-    if (!tags.length) return `<div class="subhead">${title} · ${esc(importLabel(type))}</div>${tagList(type, list, state.trends.imports?.[type]?.pulls > 1 ? 60 : 30)}`;
+    if (!tags.length) {
+      const shown = byMove(list);
+      const sum = moveSummary(type, '');
+      return `<div class="subhead">${title} · ${esc(importLabel(type))}</div>${sum ? `<div class="mvline">${sum}</div>` : ''}${shown.length ? tagList(`${type}:${ui.tagMove}`, shown, state.trends.imports?.[type]?.pulls > 1 ? 60 : 30) : '<div class="muted mvline">None.</div>'}`;
+    }
     const pick = ttTag();
     const groups = pick ? tags.filter((t) => t.tag === pick) : [...tags, { tag: null }];
     return `<div class="subhead">${title} · ${esc(importLabel(type))}</div>${tagPicker()}` + groups.map((g) => {
-      const items = list.filter((h) => (h.tag || null) === g.tag);
-      return items.length ? `<div class="tag-head">🏷 ${esc(g.tag || 'No tag')}${g.at ? ` · pulled ${esc(ago(g.at))}` : ''}</div>${tagList(`${type}:${g.tag || ''}`, items, pick ? 60 : 15)}` : '';
+      const items = byMove(list.filter((h) => (h.tag || null) === g.tag));
+      const sum = moveSummary(type, g.tag);
+      return items.length ? `<div class="tag-head">🏷 ${esc(g.tag || 'No tag')}${g.at ? ` · pulled ${esc(ago(g.at))}` : ''}${sum ? ` · ${sum}` : ''}</div>${tagList(`${type}:${g.tag || ''}:${ui.tagMove}`, items, pick ? 60 : 15)}` : '';
     }).join('');
   };
+  // New / Rising / Falling, once there's an earlier pull to compare with.
+  const movable = [...official, ...(tiktokToo ? state.trends.topics || [] : [])];
+  if (movable.some((h) => h.move !== undefined)) {
+    const n = (k) => movable.filter(MOVE_FILTERS[k]).length;
+    html += `<div class="seg small mvseg" role="group" aria-label="Movement since the previous pull">${[['all', 'All'], ['new', `New ${n('new')}`], ['up', `Rising ${n('up')}`], ['down', `Falling ${n('down')}`]].map(([k, label]) =>
+      `<button type="button" data-move="${k}" class="${(MOVE_FILTERS[ui.tagMove] ? ui.tagMove : 'all') === k ? 'on' : ''}">${label}</button>`).join('')}</div>`;
+  } else if (ui.tagMove !== 'all') ui.tagMove = 'all';
   if (official.length) {
     const fromApi = state.providers.tiktok.connected && state.sources.tiktokTrends?.updatedAt;
     html += fromApi ? `<div class="subhead">TikTok trending hashtags · Malaysia, 7 days</div>${tagList('hashtags', official)}` : tagged('TikTok trending hashtags', official, 'hashtags');
@@ -642,6 +722,7 @@ function render() {
   if (!state) return;
   renderJobs();
   renderStatus();
+  renderReminder();
   renderVideos();
   renderSounds();
   renderHashtags();
