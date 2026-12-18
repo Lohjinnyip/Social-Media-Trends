@@ -32,6 +32,17 @@
     return t;
   };
   const inSvg = (el) => !!el.closest('svg,canvas,select,option,[role="listbox"],[role="menu"]');
+  // Category names compared without case, arrows or other symbols ("Travel▾" is "Travel").
+  const norm = (v) => (v || '').toLowerCase().replace(/[^\p{L}\p{N}&]+/gu, ' ').trim();
+  const sameName = (a, b) => !!norm(b) && (norm(a) === norm(b) || norm(a).startsWith(norm(b) + ' '));
+  // TikTok One's interest categories: keep in step with CATEGORIES in server/providers/tiktokImport.js.
+  const CATEGORIES = [
+    'Apparel & Accessories', 'Apps', 'Baby, Kids & Maternity', 'Beauty & Personal Care', 'Business Services', 'Education',
+    'Financial Services', 'Food & Beverage', 'Games', 'Health', 'Home Improvement', 'Household Products', 'Life Services',
+    'News & Entertainment', 'Pets', 'Sports & Outdoor', 'Tech & Electronics', 'Travel', 'Vehicle & Transportation',
+  ];
+  const isCategory = (s) => CATEGORIES.some((c) => norm(c) === norm(s));
+  const PLACES = /\b(malaysia|singapore|indonesia|thailand|philippines|vietnam|brunei|united states|united kingdom|australia|japan|korea|regions?|countr(y|ies))\b/i;
 
   // Turn a set of marker elements (one per list item) into the list's cards:
   // climb from each marker while the parent still holds only that one marker.
@@ -230,14 +241,30 @@
     const picked = [...document.querySelectorAll('[aria-selected="true"],[aria-checked="true"],[aria-pressed="true"],[class*="selection-item"],[class*="selected"],[class*="active"],[class*="checked"]')]
       .filter((el) => visible(el) && !inLists(el) && !el.closest('nav,header')).map((el) => shortText(text(el)));
     const filters = [...new Set([...typed, ...picked].filter((s) => s && s.length <= 40))].slice(0, 16);
-    // TikTok One's "Select an audience" row: its first menu is the interest category (e.g. "News & Entertainment"),
-    // which the dashboard uses as the pull's tag.
+    // TikTok One's "Select an audience" row: [Games ▾] [Age ▾] [Gender ▾] [Language ▾] [Malaysia × ▾] Search Reset.
+    // The category box (e.g. "Games") gives the pull's tag, and is the menu "pull all" switches. It is found by its
+    // text, one of TikTok One's categories; the country box (it holds a "Malaysia ×" tag) is never taken for it.
     let audienceMenu = null;
+    let audienceRow = null;
     const audience = (() => {
       const head = [...document.querySelectorAll('body *')].find((el) => el.childElementCount === 0 && /^select an audience$/i.test(text(el)) && visible(el));
+      const clean = (el) => shortText(text(el)).replace(/[^\p{L}\p{N})]+$/u, '').slice(0, 60);
       for (let box = head && head.parentElement; box && box !== document.body; box = box.parentElement) {
-        const menus = [...box.querySelectorAll('[class*="select" i],[role="combobox"]')].filter((el) => visible(el) && !inLists(el) && !el.contains(head) && shortText(text(el)) && !text(el).includes('\n'));
-        if (menus.length) { audienceMenu = menus[0]; return shortText(text(menus[0])).replace(/[^\p{L}\p{N})]+$/u, '').slice(0, 60); }
+        const inRow = (el) => !el.contains(head) && !head.contains(el) && !inLists(el) && visible(el);
+        // The outermost element that reads as just a category name, and is a box of its own (not the whole row).
+        const named = [...box.querySelectorAll('*')].filter((el) => el.textContent.length <= 60 && el.textContent.trim() && !inSvg(el) && inRow(el) && isCategory(clean(el)));
+        const width = box.getBoundingClientRect().width || 1;
+        const outer = named.filter((el) => !named.some((o) => o !== el && o.contains(el)));
+        const known = outer.find((el) => el.getBoundingClientRect().width < width * 0.6) || outer[0];
+        // Else the first menu-like box that isn't for country, age, gender or language.
+        const menus = [...box.querySelectorAll('[class*="select" i],[class*="cascader" i],[class*="dropdown" i],[role="combobox"]')]
+          .filter((el) => inRow(el) && shortText(text(el)) && !text(el).includes('\n'));
+        const other = menus.find((el) => !PLACES.test(text(el)) && !el.querySelector('[class*="tag" i]') && !/^(age|gender|language|all)$/i.test(clean(el)));
+        if (known || menus.length) {
+          audienceRow = box;
+          audienceMenu = known || other || null;
+          return audienceMenu ? clean(audienceMenu) : '';
+        }
       }
       return '';
     })();
@@ -246,7 +273,7 @@
     const pageText = text(document.body).slice(0, 20000);
     const payload = {
       // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-      v: 11,
+      v: 12,
       filters,
       audience,
       pageUrl: location.href,
@@ -257,7 +284,7 @@
       cards,
       extraCards,
     };
-    return { payload, menu: audienceMenu };
+    return { payload, menu: audienceMenu, row: audienceRow };
   }
 
   const first = readPage();
@@ -305,25 +332,37 @@
       el.dispatchEvent(new MouseEvent('mouseup', { ...o, buttons: 0 }));
       el.dispatchEvent(new MouseEvent('click', { ...o, buttons: 0 }));
     };
-    // The open menu's choices: short one-line items outside the menu box (dropdowns open in a layer of their own).
-    // Group headings (e.g. "…-option-group-label") are not choices.
-    const OPTION = '[role="option"],[role="menuitem"],[role="treeitem"],[class*="option" i],[class*="select-item" i],[class*="dropdown-item" i],[class*="menu-item" i],[class*="list-item" i],li';
+    // The open menu's choices: short one-line texts that showed up when the menu was pressed, outside the menu
+    // box. They are found by their text, not by class names (TikTok's differ from other sites'). Group headings
+    // and tooltips are not choices.
     const HEADING = /group[-_]?(label|title|header|name)|optgroup/i;
-    const optionEls = (menu) => [...document.querySelectorAll(OPTION)].filter((el) => !menu.contains(el) && shown(el)
-      && label(el) && label(el).length <= 50 && !(el.innerText || '').trim().includes('\n') && !el.querySelector(OPTION)
-      && !HEADING.test(String(el.className)));
-    // Where to press to open the menu. Its click handler can sit on an inner part (TikTok One's is on
-    // ".byted-popper-trigger"), and a press only reaches the element pressed and the ones around it, so the
-    // element under the middle of the menu goes first, as with a real click.
-    const strip = (html) => (html || '').replace(/\s(optionslist|style|data-inspector)="[^"]*"/g, '').replace(/\s+/g, ' ');
-    const named = (el) => `${el.tagName.toLowerCase()}.${String(el.className).trim().split(/\s+/).slice(0, 3).join('.')}`;
+    const TIP = '[role="tooltip"],[class*="tooltip" i]';
+    const ownText = (el) => { for (const n of el.childNodes) if (n.nodeType === 3 && n.textContent.trim()) return true; return false; };
+    const textEls = (menu) => [...document.body.querySelectorAll('*')].filter((el) => ownText(el) && !menu.contains(el)
+      && !el.closest('svg,script,style') && !el.closest(TIP) && shown(el) && label(el).length <= 50
+      && !(el.innerText || '').trim().includes('\n') && !HEADING.test(`${el.getAttribute('class') || ''} ${el.parentElement?.getAttribute('class') || ''}`));
+    // The texts that weren't there before, from the layer holding most of them (the menu's own).
+    const layerOf = (el) => { let c = el; while (c.parentElement && c.parentElement !== document.body) c = c.parentElement; return c; };
+    const newChoices = (menu, before) => {
+      const groups = new Map();
+      for (const el of textEls(menu)) if (!before.has(el)) groups.set(layerOf(el), [...(groups.get(layerOf(el)) || []), el]);
+      return [...groups.values()].sort((a, b) => b.length - a.length)[0] || [];
+    };
+    // Where to press to open the menu: what is under its name (the click handler can sit on an inner part, and a
+    // press only reaches the element pressed and the ones around it), then its trigger. Never an icon or a "×".
+    const strip = (html) => (html || '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/\s(optionslist|style|data-inspector|data-rc-id)="[^"]*"/g, '').replace(/\s+/g, ' ');
+    const named = (el) => `${el.tagName.toLowerCase()}.${(el.getAttribute('class') || '').trim().split(/\s+/).slice(0, 3).join('.')}`;
+    const CLOSE = '[class*="close" i],[class*="clear" i],[aria-label*="clear" i],[aria-label*="remove" i]';
     let lastTried = [];
     let lastPopup = '';
+    let lastAppeared = [];
     const menuTargets = (menu) => {
       const r = menu.getBoundingClientRect();
-      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      let hit = document.elementFromPoint(r.left + Math.min(r.width / 3, 60), r.top + r.height / 2);
+      while (hit && hit.closest('svg')) hit = hit.closest('svg').parentElement;
+      const ok = (el) => el && menu.contains(el) && !el.closest(CLOSE);
       const inner = [...menu.querySelectorAll('[class*="trigger" i],[role="combobox"],[aria-haspopup],[class*="selector" i],input')];
-      return [...new Set([hit && menu.contains(hit) ? hit : null, ...inner, menu.firstElementChild, menu].filter(Boolean))].slice(0, 6);
+      return [...new Set([hit, ...inner, menu.firstElementChild, menu].filter(ok))].slice(0, 5);
     };
     // The box the choices scroll in (a long menu may draw only the rows in view).
     const scroller = (el) => {
@@ -333,23 +372,28 @@
       return null;
     };
     async function openMenu(menu) {
-      const before = new Set(optionEls(menu));
+      const before = new Set(textEls(menu));
       const layers = new Set(document.body.children);
       lastTried = [];
       for (const t of menuTargets(menu)) {
         lastTried.push(named(t));
         press(t);
-        for (let i = 0; i < 12; i++) {
+        for (let i = 0; i < 14; i++) {
           await sleep(150);
-          const now = optionEls(menu).filter((el) => !before.has(el));
+          const now = newChoices(menu, before);
           if (now.length >= 2) {
             const box = scroller(now[0]);
             return { box, opts: box ? now.filter((el) => box.contains(el)) : now };
           }
         }
-        // Something opened but no choices were recognised: keep it for "Details for fixing".
+        // Nothing usable opened: keep what did show up for "Details for fixing", and shut it before pressing
+        // elsewhere (a second press could close a menu that did open).
+        const appeared = textEls(menu).filter((el) => !before.has(el));
+        if (appeared.length && !lastAppeared.length) lastAppeared = appeared.slice(0, 30).map((el) => `${named(el)}: ${label(el)}`);
         const layer = [...document.body.children].filter((el) => !layers.has(el) && shown(el)).pop();
         if (layer && !lastPopup) lastPopup = strip(layer.outerHTML).slice(0, 2500);
+        closeMenu();
+        await sleep(250);
       }
       return { box: null, opts: [] };
     }
@@ -361,7 +405,7 @@
       box.scrollTop = 0;
       await sleep(120);
       for (let i = 0; i < 300; i++) {
-        for (const el of optionEls(menu).filter((x) => box.contains(x))) if (visit(el)) return true;
+        for (const el of textEls(menu).filter((x) => box.contains(x))) if (visit(el)) return true;
         if (box.scrollTop + box.clientHeight >= box.scrollHeight - 2) return false;
         box.scrollTop += Math.max(30, Math.floor(box.clientHeight * 0.7));
         await sleep(120);
@@ -376,7 +420,7 @@
       if (!hit) return null;
       hit.scrollIntoView?.({ block: 'nearest' });
       await sleep(150);
-      if (!hit.isConnected) hit = optionEls(menu).find((el) => (!opened.box || opened.box.contains(el)) && sameName(label(el), name)) || null;
+      if (!hit.isConnected) hit = textEls(menu).find((el) => (!opened.box || opened.box.contains(el)) && sameName(label(el), name)) || null;
       return hit;
     }
     async function menuNames(menu) {
@@ -384,13 +428,13 @@
       const names = [];
       await eachChoice(menu, opened, (el) => { const n = label(el); if (!names.includes(n)) names.push(n); });
       if (opened.box) opened.box.scrollTop = 0;
-      closeMenu(menu);
+      closeMenu();
       return names;
     }
     // Ticked in the menu (menus that keep several choices mark them).
     const isPicked = (el) => {
-      for (let c = el, i = 0; c && i < 4; c = c.parentElement, i++) {
-        if (c.getAttribute('aria-selected') === 'true' || c.getAttribute('aria-checked') === 'true' || /selected|checked/i.test(String(c.className))) return true;
+      for (let c = el, i = 0; c && i < 5; c = c.parentElement, i++) {
+        if (c.getAttribute('aria-selected') === 'true' || c.getAttribute('aria-checked') === 'true' || /selected|checked/i.test(c.getAttribute('class') || '')) return true;
         if (c.querySelector?.('input[type="checkbox"]:checked')) return true;
       }
       return false;
@@ -401,7 +445,7 @@
       const opened = await openMenu(menu);
       const pick = await reach(menu, opened, name);
       if (!pick) {
-        closeMenu(menu);
+        closeMenu();
         return opened.opts.length ? `"${name}" isn't in the menu.` : "TikTok's category menu didn't open.";
       }
       const box = opened.box || scroller(pick);
@@ -411,20 +455,21 @@
       // Still open after the pick: a menu that keeps several choices.
       if (layer.isConnected && shown(layer)) {
         if (previous && !sameName(name, previous)) {
-          const now = { box, opts: optionEls(menu).filter((x) => !box || box.contains(x)) };
+          const now = { box, opts: textEls(menu).filter((x) => !box || box.contains(x)) };
           const old = await reach(menu, now, previous, isPicked);
           if (old && isPicked(old)) {
             press(innermost(old));
             await sleep(300);
           }
         }
-        closeMenu(menu);
+        closeMenu();
       }
       return '';
     }
-    function closeMenu(menu) {
+    // Close an open menu: Escape, then a press on an empty spot of the page.
+    function closeMenu() {
       for (const t of [document.activeElement, document.body, document]) t?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
-      if (optionEls(menu).length) press(document.body);
+      press(document.body);
     }
     // The deepest element that still holds just the choice's name (its own click handler may sit there).
     const innermost = (el) => {
@@ -437,15 +482,13 @@
     };
     const debug = (menu, extra = {}) => ({
       menu: strip(menu?.outerHTML).slice(0, 2500),
-      choices: optionEls(menu || document.body).slice(0, 40).map((el) => `${el.tagName.toLowerCase()}.${String(el.className).slice(0, 60)}: ${label(el)}`),
       pressed: lastTried,
+      appeared: lastAppeared,
       popup: lastPopup,
+      row: strip(start.row?.outerHTML).slice(0, 5000),
       url: location.href,
       ...extra,
     });
-    // Category names compared without case, arrows or other symbols ("Travel▾" is "Travel").
-    const norm = (v) => (v || '').toLowerCase().replace(/[^\p{L}\p{N}&]+/gu, ' ').trim();
-    const sameName = (a, b) => !!norm(b) && (norm(a) === norm(b) || norm(a).startsWith(norm(b) + ' '));
     const sigOf = (p) => p.cards.slice(0, 6).map((c) => c.lines.join('|')).join('\n');
 
     let acked = false;
