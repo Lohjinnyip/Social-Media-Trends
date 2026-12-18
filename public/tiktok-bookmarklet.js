@@ -93,7 +93,8 @@
   // TikTok One's "Related content 29" heading over its video cards.
   const relatedHead = () => [...document.querySelectorAll('body *')].find((el) => el.childElementCount <= 2 && /^related content\b/i.test((el.textContent || '').trim()) && (el.textContent || '').length < 40 && visible(el));
   const relatedShown = () => !!relatedHead();
-  const videoCount = (p) => (p?.extraCards || []).filter((c) => c.images.length).length;
+  const VIEWS = /\bviews?\b/i;
+  const videoCount = (p) => (p?.extraCards || []).filter((c) => c.images.length && c.lines.some((l) => VIEWS.test(l))).length;
   // One reading of the page: its list (and the cards beside it), the chosen filters and the audience menu.
   function readPage() {
     seenVisible = new Map();
@@ -132,9 +133,9 @@
 
     // Strategy 3: the biggest group of same-styled blocks that each hold several lines.
     // `exclude`: skip blocks inside or around these (the main list). `needImage`: only blocks with a picture.
-    function byRepeat({ exclude = [], needImage = false } = {}) {
+    function byRepeat({ exclude = [], needImage = false, within = document.body } = {}) {
       const groups = new Map();
-      for (const el of document.body.querySelectorAll('div,li,a,article,section,tr')) {
+      for (const el of within.querySelectorAll('div,li,a,article,section,tr')) {
         if (typeof el.className !== 'string' || !el.className.trim() || !visible(el)) continue;
         if (needImage && !el.querySelector(PICTURE)) continue;
         // No text at all, or far more than a card holds: skip without measuring.
@@ -153,7 +154,9 @@
       for (const g of groups.values()) {
         const els = g.els.filter((el) => !g.els.some((o) => o !== el && o.contains(el)));
         if (els.length < 4) continue;
-        const score = els.length * Math.min(g.lines / g.els.length, 10);
+        // Video cards say "Views": a group of pictures that mostly does wins over others (creators, icons).
+        const videoLike = needImage && els.filter((el) => VIEWS.test(el.textContent)).length >= els.length / 2;
+        const score = els.length * Math.min(g.lines / g.els.length, 10) * (videoLike ? 100 : 1);
         if (score > best.score) best = { els, score };
       }
       return { cards: best.els, ranks: new Map() };
@@ -173,7 +176,12 @@
     }
 
     // A second list beside the main one, e.g. TikTok One's video cards next to its keyword list.
-    const extra = byRepeat({ exclude: found.cards, needImage: true }).cards.slice(0, 60);
+    // TikTok One's are under its "Related content" heading, in the column beside the list: look there first
+    // (other pictures on the page, such as icons or creators, are not videos).
+    let related = relatedHead();
+    while (related && related.parentElement && related.parentElement !== document.body && !found.cards.some((c) => related.parentElement.contains(c))) related = related.parentElement;
+    const inRelated = related ? byRepeat({ exclude: found.cards, needImage: true, within: related }).cards : [];
+    const extra = (inRelated.length >= 2 ? inRelated : byRepeat({ exclude: found.cards, needImage: true }).cards).slice(0, 60);
 
     // The data the page already loaded for a card but doesn't print, e.g. the video's ID or its
     // sound. Read from the page's React props: the card's component and a few of its parents.
@@ -304,7 +312,7 @@
     const pageText = text(document.body).slice(0, 20000);
     const payload = {
       // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-      v: 15,
+      v: 16,
       filters,
       audience,
       pageUrl: location.href,
@@ -324,7 +332,7 @@
       payload.audienceHtml = `${fields ? `fields: ${fields}\n` : ''}${stripHtml(area?.outerHTML || '(no "Select an audience" heading found)')}`.slice(0, 8000);
     }
     // TikTok One shows videos ("Related content") but none were read: send that part of the page, so it can be fixed.
-    if (relatedShown() && extraCards.filter((c) => c.images.length).length < 2) {
+    if (relatedShown() && videoCount({ extraCards }) < 2) {
       let area = relatedHead();
       while (area && area.parentElement && area.parentElement !== document.body && area.outerHTML.length < 4000) area = area.parentElement;
       payload.relatedHtml = stripHtml(area?.outerHTML || '').slice(0, 8000);
@@ -391,7 +399,8 @@
     const newChoices = (menu, before) => {
       const groups = new Map();
       for (const el of textEls(menu)) if (!before.has(el)) groups.set(layerOf(el), [...(groups.get(layerOf(el)) || []), el]);
-      return [...groups.values()].sort((a, b) => b.length - a.length)[0] || [];
+      const cats = (g) => g.filter((el) => isCategory(label(el))).length;
+      return [...groups.values()].sort((a, b) => cats(b) - cats(a) || b.length - a.length)[0] || [];
     };
     // Where to press to open the menu: what is under its name (the click handler can sit on an inner part, and a
     // press only reaches the element pressed and the ones around it), then its trigger. Never an icon or a "×".
@@ -584,6 +593,8 @@
       ...extra,
     });
     const sigOf = (p) => p.cards.slice(0, 6).map((c) => c.lines.join('|')).join('\n');
+    // TikTok One's error box ("A system error occurred, please wait and try again") lists a code per error.
+    const errorCodes = () => (/system error occur/i.test(document.body.innerText) ? new Set(document.body.innerText.match(/\b20\d{12,}[0-9A-F]{6,}\b/g) || []) : new Set());
 
     let acked = false;
     let stopped = false;
@@ -617,8 +628,12 @@
         if (!chosen?.length) return;
         let prev = sigOf(start.payload);
         let onScreen = current;
+        let n = 0;
         for (const name of chosen) {
           if (stopped || win.closed) break;
+          // A short pause between categories: switching fast makes TikTok One answer with errors.
+          if (n++) await sleep(1200);
+          const knownErrors = errorCodes();
           say({ type: 'status', category: name, state: 'switching' });
           let payload;
           if (sameName(name, onScreen)) {
@@ -670,6 +685,11 @@
               if (n >= 2) payload = r.payload;
             }
           }
+          if ([...errorCodes()].some((c) => !knownErrors.has(c))) {
+            say({ type: 'fail', category: name, error: 'TikTok One showed "A system error occurred" while loading it, so it wasn\'t saved (your earlier pull is kept). Pull it again in a minute.' });
+            await sleep(3000);
+            continue;
+          }
           prev = sigOf(payload);
           say({ type: 'list', category: name, payload: { ...payload, audience: name } });
         }
@@ -678,6 +698,7 @@
           menu = readPage().menu || menu;
           await choose(menu, current, onScreen);
         }
+        if (shownCategories(menu).length >= 3) closeMenu();
         say({ type: 'done' });
       } catch (err) {
         say({ type: 'error', error: String(err?.message || err) });

@@ -8,7 +8,7 @@ import { toNum } from './util.js';
 // topics: TikTok One's User insight list. Kept apart from hashtags so importing one page doesn't replace the other.
 export const IMPORT_TYPES = ['hashtags', 'topics', 'songs', 'creators', 'videos'];
 // The bookmark's current version (its `v`). Older bookmarks still import; the import page asks to replace them.
-export const BOOKMARK_VERSION = 15;
+export const BOOKMARK_VERSION = 16;
 const MAX_CARDS = 200;
 // Pulls stack up to this many items per tag (untagged pulls count as one more tag), so one busy category
 // can't push another out. Untagged pulls last until the next day; each tag keeps its newest pull for a week.
@@ -436,7 +436,7 @@ export function createImportStore(file, backup = null) {
   let queue = Promise.resolve();
   let backupQueue = Promise.resolve();
   // The archive leaves out the last raw capture: it's only for fixing parsing problems.
-  const forArchive = ({ lastRaw, ...rest }) => rest;
+  const forArchive = ({ lastRaw, readByTag, ...rest }) => rest;
   /** Copies days that are in the backup's history but not yet in the monthly archive (e.g. from before the archive existed). */
   async function backfill() {
     const [history, archived] = await Promise.all([backup.history(), backup.archived()]);
@@ -573,6 +573,19 @@ export function createImportStore(file, backup = null) {
       }
       // Keep the last raw capture so parsing problems can be diagnosed and fixed.
       state.lastRaw = { type, ...payload };
+      // And a short note per category of what was read beside the list (the videos), to see why one has none.
+      if (type !== 'videos') {
+        state.readByTag = {
+          ...(state.readByTag || {}),
+          [tag || '(none)']: {
+            at,
+            cards: payload.cards.length,
+            extraCards: payload.extraCards.length,
+            extraSample: payload.extraCards.slice(0, 2).map((c) => ({ lines: c.lines.slice(0, 12).map((l) => l.slice(0, 80)), images: c.images.length })),
+            ...(payload.relatedHtml ? { relatedHtml: payload.relatedHtml } : {}),
+          },
+        };
+      }
       await persist();
       return { type, items, at, tag, total: state[type]?.items.length || 0, pulls: items.length ? state[type].pulls.length : 0 };
     },
