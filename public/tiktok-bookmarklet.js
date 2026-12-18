@@ -295,7 +295,7 @@
     const pageText = text(document.body).slice(0, 20000);
     const payload = {
       // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-      v: 13,
+      v: 14,
       filters,
       audience,
       pageUrl: location.href,
@@ -394,28 +394,46 @@
       const inner = [...menu.querySelectorAll('[class*="trigger" i],[role="combobox"],[aria-haspopup],[class*="selector" i],input')];
       return [...new Set([hit, ...inner, menu.firstElementChild, menu].filter(ok))].slice(0, 5);
     };
-    // The box the choices scroll in (a long menu may draw only the rows in view).
-    const scroller = (el) => {
+    // The box the choices scroll in (a long menu may draw only the rows in view). Some menus hide the browser's
+    // scrollbar and draw their own, so a box that hides its overflow counts too, but only inside the menu's layer.
+    const scroller = (el, layer = layerOf(el)) => {
       for (let b = el?.parentElement; b && b !== document.body; b = b.parentElement) {
-        if (b.scrollHeight > b.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(b).overflowY)) return b;
+        if (b.scrollHeight > b.clientHeight + 4 && /auto|scroll|overlay/.test(getComputedStyle(b).overflowY)) return b;
+        if (b === layer) break;
+      }
+      for (let b = el?.parentElement; b && b !== document.body; b = b.parentElement) {
+        if (b.scrollHeight > b.clientHeight + 4 && b.clientHeight > 40) return b;
+        if (b === layer) break;
       }
       return null;
     };
+    // Category names on show outside the menu box: an open menu (a long one shows several at once).
+    const shownCategories = (menu) => textEls(menu).filter((el) => isCategory(label(el)));
     async function openMenu(menu) {
+      // A menu left open by an earlier try would be shut by the press below, so close it first.
+      if (shownCategories(menu).length >= 3) {
+        closeMenu();
+        await sleep(350);
+      }
       const before = new Set(textEls(menu));
       const layers = new Set(document.body.children);
       lastTried = [];
+      const found = (now) => {
+        const layer = layerOf(now[0]);
+        const box = scroller(now[0], layer);
+        return { box, layer, before, opts: box ? now.filter((el) => box.contains(el)) : now };
+      };
       for (const t of menuTargets(menu)) {
         lastTried.push(named(t));
         press(t);
         for (let i = 0; i < 14; i++) {
           await sleep(150);
           const now = newChoices(menu, before);
-          if (now.length >= 2) {
-            const box = scroller(now[0]);
-            return { box, opts: box ? now.filter((el) => box.contains(el)) : now };
-          }
+          if (now.length >= 2) return found(now);
         }
+        // Open after all, with its choices there before the press (it didn't close): use them.
+        const open = shownCategories(menu);
+        if (open.length >= 3) return found(open);
         // Nothing usable opened: keep what did show up for "Details for fixing", and shut it before pressing
         // elsewhere (a second press could close a menu that did open).
         const appeared = textEls(menu).filter((el) => !before.has(el));
@@ -425,20 +443,44 @@
         closeMenu();
         await sleep(250);
       }
-      return { box: null, opts: [] };
+      return { box: null, layer: null, before, opts: [] };
     }
     // Visit every choice of the open menu, scrolling through it when it is long; stops when visit returns true.
     async function eachChoice(menu, opened, visit) {
       for (const el of opened.opts) if (visit(el)) return true;
-      const box = opened.box;
-      if (!box) return false;
-      box.scrollTop = 0;
-      await sleep(120);
-      for (let i = 0; i < 300; i++) {
-        for (const el of textEls(menu).filter((x) => box.contains(x))) if (visit(el)) return true;
-        if (box.scrollTop + box.clientHeight >= box.scrollHeight - 2) return false;
-        box.scrollTop += Math.max(30, Math.floor(box.clientHeight * 0.7));
-        await sleep(120);
+      if (!opened.opts.length) return false;
+      const { box, layer, before } = opened;
+      // The rows on show now: new since the menu opened, in the menu's layer (and its scrolling box).
+      const rows = () => textEls(menu).filter((x) => (box ? box.contains(x) : layer.contains(x) && !before.has(x)));
+      const names = () => rows().map(label).join('|');
+      if (box) {
+        box.scrollTop = 0;
+        box.dispatchEvent(new Event('scroll'));
+        await sleep(150);
+      }
+      let still = 0;
+      for (let i = 0; i < 300 && still < 3; i++) {
+        const here = rows();
+        for (const el of here) if (visit(el)) return true;
+        const was = names();
+        const top = box ? box.scrollTop : 0;
+        const step = Math.max(30, Math.floor((box?.clientHeight || 200) * 0.7));
+        if (box) {
+          box.scrollTop = top + step;
+          box.dispatchEvent(new Event('scroll'));
+          await sleep(160);
+        }
+        // A menu that draws its own scrollbar moves with the wheel; any menu moves to show its last row.
+        if (!box || box.scrollTop === top || names() === was) {
+          const last = here.sort((a, b) => a.getBoundingClientRect().bottom - b.getBoundingClientRect().bottom).pop();
+          if (last) {
+            const r = last.getBoundingClientRect();
+            last.dispatchEvent(new WheelEvent('wheel', { deltaY: step, deltaMode: 0, bubbles: true, cancelable: true, clientX: r.left + 5, clientY: r.top + 5 }));
+            last.scrollIntoView?.({ block: 'start' });
+          }
+        }
+        await sleep(160);
+        still = names() === was ? still + 1 : 0;
       }
       return false;
     }
@@ -450,7 +492,7 @@
       if (!hit) return null;
       hit.scrollIntoView?.({ block: 'nearest' });
       await sleep(150);
-      if (!hit.isConnected) hit = textEls(menu).find((el) => (!opened.box || opened.box.contains(el)) && sameName(label(el), name)) || null;
+      if (!hit.isConnected) hit = textEls(menu).find((el) => (opened.box ? opened.box.contains(el) : !opened.layer || opened.layer.contains(el)) && sameName(label(el), name)) || null;
       return hit;
     }
     async function menuNames(menu) {
@@ -475,6 +517,13 @@
       const opened = await openMenu(menu);
       const pick = await reach(menu, opened, name);
       if (!pick) {
+        if (opened.opts.length) {
+          const seen = [];
+          await eachChoice(menu, opened, (el) => { if (!seen.includes(label(el))) seen.push(label(el)); });
+          lastAppeared = seen.slice(0, 40);
+          const holder = opened.box || opened.layer;
+          lastPopup = `${opened.box ? `scroll box ${opened.box.scrollTop}/${opened.box.scrollHeight}/${opened.box.clientHeight} ${getComputedStyle(opened.box).overflowY}: ` : 'no scroll box: '}${strip(holder?.outerHTML).slice(0, 2500)}`;
+        }
         closeMenu();
         return opened.opts.length ? `"${name}" isn't in the menu.` : "TikTok's category menu didn't open.";
       }
@@ -485,7 +534,7 @@
       // Still open after the pick: a menu that keeps several choices.
       if (layer.isConnected && shown(layer)) {
         if (previous && !sameName(name, previous)) {
-          const now = { box, opts: textEls(menu).filter((x) => !box || box.contains(x)) };
+          const now = { ...opened, box, opts: textEls(menu).filter((x) => (box ? box.contains(x) : opened.layer?.contains(x) && !opened.before.has(x))) };
           const old = await reach(menu, now, previous, isPicked);
           if (old && isPicked(old)) {
             press(innermost(old));
@@ -515,7 +564,7 @@
       pressed: lastTried,
       appeared: lastAppeared,
       popup: lastPopup,
-      row: strip(start.row?.outerHTML).slice(0, 5000),
+      row: strip(start.row?.outerHTML).slice(0, 1500),
       url: location.href,
       ...extra,
     });
