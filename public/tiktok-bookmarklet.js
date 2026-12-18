@@ -41,6 +41,11 @@
     const v = fields.map((f) => (f.value || '').trim()).filter(Boolean).join(' ');
     return v || (el.getAttribute('title') || '').trim();
   };
+  // A picture in a card: an image (also one not loaded yet, whose address waits in data-src), a video's poster,
+  // or a background picture.
+  const PICTURE = 'img,video,picture,[style*="url("]';
+  const pictureUrls = (c) => [...c.querySelectorAll(PICTURE)].map((m) => m.getAttribute('src') || m.getAttribute('data-src')
+    || m.getAttribute('poster') || (m.getAttribute('srcset') || '').split(/\s/)[0] || ((m.getAttribute('style') || '').match(/url\(["']?([^"')]+)/) || [])[1]);
   // Page HTML made short enough to send for fixing: no drawings, styles or long data.
   const stripHtml = (html) => (html || '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/\s(optionslist|style|data-inspector|data-rc-id)="[^"]*"/g, '').replace(/\s+/g, ' ');
   // Category names compared without case, arrows or other symbols ("Travel▾" is "Travel").
@@ -85,6 +90,10 @@
     return merged.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
   }
 
+  // TikTok One's "Related content 29" heading over its video cards.
+  const relatedHead = () => [...document.querySelectorAll('body *')].find((el) => el.childElementCount <= 2 && /^related content\b/i.test((el.textContent || '').trim()) && (el.textContent || '').length < 40 && visible(el));
+  const relatedShown = () => !!relatedHead();
+  const videoCount = (p) => (p?.extraCards || []).filter((c) => c.images.length).length;
   // One reading of the page: its list (and the cards beside it), the chosen filters and the audience menu.
   function readPage() {
     seenVisible = new Map();
@@ -127,7 +136,7 @@
       const groups = new Map();
       for (const el of document.body.querySelectorAll('div,li,a,article,section,tr')) {
         if (typeof el.className !== 'string' || !el.className.trim() || !visible(el)) continue;
-        if (needImage && !el.querySelector('img,video')) continue;
+        if (needImage && !el.querySelector(PICTURE)) continue;
         // No text at all, or far more than a card holds: skip without measuring.
         const raw = el.textContent;
         if (!raw.trim() || raw.length > 6000) continue;
@@ -237,7 +246,7 @@
       rank: found.ranks.get(c) || null,
       lines: text(c).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 40).map((l) => l.slice(0, 2200)),
       links: [...new Set([...c.querySelectorAll('a[href]'), ...(c.matches('a[href]') ? [c] : [])].map((a) => abs(a.getAttribute('href'))).filter((u) => u && /^https?:/.test(u)))].slice(0, 8),
-      images: [...new Set([...c.querySelectorAll('img[src],video[poster]')].map((m) => abs(m.getAttribute('src') || m.getAttribute('poster'))).filter((u) => u && /^https?:/.test(u)))].slice(0, 4),
+      images: [...new Set(pictureUrls(c).map((u) => abs(u)).filter((u) => u && /^https?:/.test(u)))].slice(0, 4),
       frames: [...c.querySelectorAll('iframe[src]')].map((f) => abs(f.getAttribute('src'))).filter(Boolean).slice(0, 2),
     });
     const cards = found.cards.slice(0, MAX_CARDS).map(toCard);
@@ -295,7 +304,7 @@
     const pageText = text(document.body).slice(0, 20000);
     const payload = {
       // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-      v: 14,
+      v: 15,
       filters,
       audience,
       pageUrl: location.href,
@@ -313,6 +322,12 @@
       while (area && area.parentElement && area.parentElement !== document.body && area.outerHTML.length < 3000) area = area.parentElement;
       const fields = area ? [...area.querySelectorAll('input,textarea')].map((f) => `${f.getAttribute('class') || ''}=${f.value}`).join(' | ') : '';
       payload.audienceHtml = `${fields ? `fields: ${fields}\n` : ''}${stripHtml(area?.outerHTML || '(no "Select an audience" heading found)')}`.slice(0, 8000);
+    }
+    // TikTok One shows videos ("Related content") but none were read: send that part of the page, so it can be fixed.
+    if (relatedShown() && extraCards.filter((c) => c.images.length).length < 2) {
+      let area = relatedHead();
+      while (area && area.parentElement && area.parentElement !== document.body && area.outerHTML.length < 4000) area = area.parentElement;
+      payload.relatedHtml = stripHtml(area?.outerHTML || '').slice(0, 8000);
     }
     return { payload, menu: audienceMenu, row: audienceRow };
   }
@@ -637,6 +652,23 @@
               continue;
             }
             onScreen = name;
+          }
+          // The videos beside the list can come in later than the list: when the page has them, wait for them
+          // (up to 12 s), with them in view so their pictures load.
+          if (relatedShown() && videoCount(payload) < 2) {
+            say({ type: 'status', category: name, state: 'videos' });
+            relatedHead()?.scrollIntoView?.({ block: 'start' });
+            const t1 = Date.now();
+            let lastCount = -1;
+            while (Date.now() - t1 < 12_000 && !stopped) {
+              await sleep(600);
+              const r = readPage();
+              if (!r.payload || !sameName(r.payload.audience, name)) continue;
+              const n = videoCount(r.payload);
+              if (n >= 2 && n === lastCount) { payload = r.payload; break; }
+              lastCount = n;
+              if (n >= 2) payload = r.payload;
+            }
           }
           prev = sigOf(payload);
           say({ type: 'list', category: name, payload: { ...payload, audience: name } });

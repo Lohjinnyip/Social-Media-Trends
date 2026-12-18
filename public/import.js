@@ -212,7 +212,7 @@ async function onBatchMessage(e) {
   }
   if (!batch) return;
   if (m.type === 'current') batch.payload = m.payload;
-  else if (m.type === 'status') setRow(m.category, 'Switching and reading…');
+  else if (m.type === 'status') setRow(m.category, m.state === 'videos' ? 'Waiting for the videos…' : 'Switching and reading…');
   else if (m.type === 'list') batch.saving = batch.saving.then(() => saveOne(m.category, m.payload));
   else if (m.type === 'fail') { setRow(m.category, `⚠ ${m.error}`, 'err'); showDebug(m.debug); }
   else if (m.type === 'done' || m.type === 'error') {
@@ -245,13 +245,8 @@ function showPick(error) {
     ? `Ticked: the categories you chose last time (or pulled before). Change them if you like.${error ? ` ${error}` : ''}`
     : `Tick the categories to pull. Next time they're remembered.${error ? ` ${error}` : ''}`;
   $('#bPick').hidden = false;
-  // A list you've used before starts by itself after a few seconds (any click stops the countdown).
-  if (saved.length || before.length) {
-    let n = 5;
-    const tick = () => { updateGo(n > 0 ? ` · starts in ${n}` : ''); if (n-- <= 0) { stopCountdown(); go(); } };
-    tick();
-    countdown = setInterval(tick, 1000);
-  } else updateGo();
+  // It starts only when Pull is pressed.
+  updateGo();
 }
 const picked = () => [...document.querySelectorAll('#bList input:checked')].map((i) => i.value);
 function updateGo(extra = '') {
