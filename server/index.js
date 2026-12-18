@@ -396,19 +396,26 @@ app.get('/api/import/backup', async (req, res) => {
   if (!backup) return res.json(local);
   try {
     if (!backupView || Date.now() - backupView.at > 30_000) {
-      const [info, history] = await Promise.all([backup.info(), backup.history()]);
-      // The last save of each day, newest day first.
+      const [info, history, archived] = await Promise.all([backup.info(), backup.history(),
+        backup.archived().catch((e) => (console.error('[tiktok import] could not list the archive:', e.message), []))]);
+      // The last save of each day, newest day first: from the backup's history (its newest 500 saves),
+      // then older days from the monthly archive.
       const days = [];
       for (const h of history) if (!days.some((d) => d.day === myDay(h.savedAt))) days.push({ day: myDay(h.savedAt), ...h });
+      for (const a of archived) if (!days.some((d) => d.day === a.day)) days.push(a);
+      days.sort((a, b) => b.day.localeCompare(a.day));
       backupView = { at: Date.now(), info, days };
     }
     const { info, days } = backupView;
     if (!info) return res.json({ ...local, note: 'No backup saved yet. It is made on the next import.' });
+    // Only the dates go to the page: versions and archive addresses stay on the server.
+    const out = { source: 'gist', status: imports.backupStatus(), archive: imports.archiveError() ? 'failed' : 'ok', days: days.map(({ day }) => ({ day })) };
     const want = /^\d{4}-\d{2}-\d{2}$/.test(req.query.day || '') ? days.find((d) => d.day === req.query.day) : null;
     if (want && want !== days[0]) {
-      return res.json({ source: 'gist', status: imports.backupStatus(), day: want.day, savedAt: want.savedAt, days, lists: lists(await backup.revision(want.version)) });
+      const saved = want.version ? { state: await backup.revision(want.version), savedAt: want.savedAt } : await backup.readArchived(want.raw);
+      return res.json({ ...out, day: want.day, savedAt: saved.savedAt, lists: lists(saved.state) });
     }
-    res.json({ source: 'gist', status: imports.backupStatus(), day: days[0]?.day || null, savedAt: info.savedAt, days, lists: lists(info.state) });
+    res.json({ ...out, day: days[0]?.day || null, savedAt: info.savedAt, lists: lists(info.state) });
   } catch (e) {
     res.json({ ...local, error: `Could not read the backup: ${e.message}` });
   }

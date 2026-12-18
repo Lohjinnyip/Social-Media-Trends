@@ -10,8 +10,11 @@ export const IMPORT_TYPES = ['hashtags', 'topics', 'songs', 'creators', 'videos'
 // The bookmark's current version (its `v`). Older bookmarks still import; the import page asks to replace them.
 export const BOOKMARK_VERSION = 8;
 const MAX_CARDS = 200;
-// Pulls stack up to this many items. Untagged pulls last until the next day; each tag keeps its newest pull for a week.
+// Pulls stack up to this many items per tag (untagged pulls count as one more tag), so one busy category
+// can't push another out. Untagged pulls last until the next day; each tag keeps its newest pull for a week.
 const MAX_STACKED = 600;
+// A safety limit on a whole list (e.g. many hand-typed tags); past it the oldest pulls go first.
+const MAX_TOTAL = 6000;
 const KEEP_TAGGED_MS = 7 * 864e5;
 // TikTok One's interest categories (its "Select an audience" menu), used as tags so lists don't mix.
 export const CATEGORIES = [
@@ -387,12 +390,22 @@ export function parseImport(payload, type = detectType(payload) || 'songs') {
 // The same hashtag may trend in two tags; each tag keeps its own copy.
 const keyOf = (it) => (it.tag || '') + '|' + String(it.id || (it.name || it.title || '').toLowerCase() + '|' + (typeof it.author === 'string' ? it.author : it.author?.handle || ''));
 const viewsOf = (it) => it.views || it.stats?.views || 0;
-/** The newest pull wins for an item seen twice. Sorted by views when the lists have them, else newest pull first. */
+/** The newest pull wins for an item seen twice. Sorted by views when the lists have them, else newest pull first. Capped per tag. */
 export function stackItems(fresh, older) {
   const seen = new Set(fresh.map(keyOf));
   const all = [...fresh, ...older.filter((it) => !seen.has(keyOf(it)))];
   if (all.filter((it) => viewsOf(it) > 0).length >= all.length * 0.8) all.sort((a, b) => viewsOf(b) - viewsOf(a));
-  return all.slice(0, MAX_STACKED).map((it, i) => ({ ...it, rank: i + 1 }));
+  const perTag = new Map();
+  let kept = all.filter((it) => {
+    const n = perTag.get(it.tag || '') || 0;
+    perTag.set(it.tag || '', n + 1);
+    return n < MAX_STACKED;
+  });
+  if (kept.length > MAX_TOTAL) {
+    const newest = new Set([...kept].sort((a, b) => String(b.pulledAt || '').localeCompare(String(a.pulledAt || ''))).slice(0, MAX_TOTAL));
+    kept = kept.filter((it) => newest.has(it));
+  }
+  return kept.map((it, i) => ({ ...it, rank: i + 1 }));
 }
 /** The pulls that still have items in the list, each with its current item count. */
 function livePulls(pulls, items) {
@@ -407,7 +420,25 @@ function livePulls(pulls, items) {
 export function createImportStore(file, backup = null) {
   let state = {};
   let backupError = null;
+  let archiveError = null;
   let queue = Promise.resolve();
+  // The archive leaves out the last raw capture: it's only for fixing parsing problems.
+  const forArchive = ({ lastRaw, ...rest }) => rest;
+  /** Copies days that are in the backup's history but not yet in the monthly archive (e.g. from before the archive existed). */
+  async function backfill() {
+    const [history, archived] = await Promise.all([backup.history(), backup.archived()]);
+    const have = new Set(archived.map((a) => a.day));
+    let added = 0;
+    // History is newest first, so the first version seen for a day is that day's last save.
+    for (const h of history) {
+      const day = myDay(h.savedAt);
+      if (have.has(day)) continue;
+      have.add(day);
+      await backup.archiveDay(day, forArchive(await backup.revision(h.version)), h.savedAt);
+      added++;
+    }
+    if (added) console.log(`[tiktok import] added ${added} earlier day(s) to the monthly archive`);
+  }
   const migrate = (st) => {
     if (st?.hashtags && !st.topics && /user-insight/i.test(st.hashtags.pageUrl || '')) {
       st.topics = st.hashtags;
@@ -428,6 +459,14 @@ export function createImportStore(file, backup = null) {
     } catch (e) {
       backupError = e.message;
       console.error('[tiktok import] backup failed:', e.message);
+    }
+    // Today's file in this month's archive: the day's last save is what the archive keeps.
+    try {
+      await backup.archiveDay(myDay(new Date().toISOString()), forArchive(state));
+      archiveError = null;
+    } catch (e) {
+      archiveError = e.message;
+      console.error('[tiktok import] archive failed:', e.message);
     }
   }));
   return {
@@ -455,10 +494,17 @@ export function createImportStore(file, backup = null) {
         console.log('[tiktok import] moved the TikTok One list from hashtags to topics');
         await persist();
       }
+      // In the background, so startup doesn't wait on GitHub.
+      queue = queue.then(backfill).catch((e) => {
+        archiveError = e.message;
+        console.error('[tiktok import] could not fill the archive:', e.message);
+      });
     },
     get: () => state,
     /** 'ok', 'off' (no backup set up) or 'failed'. */
     backupStatus: () => (!backup ? 'off' : backupError ? 'failed' : 'ok'),
+    /** null, or why the last write to the monthly archive failed. */
+    archiveError: () => archiveError,
     /**
      * Saves a pull. Pulls stack, so lists don't replace each other:
      * - a tagged pull (e.g. "Games") replaces that tag's older pull; other tags stay for a week;

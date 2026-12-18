@@ -3,15 +3,27 @@
 // Needs GITHUB_TOKEN with the "gist" permission. GIST_ID is optional: without it the gist is
 // found by its description, or created on the first save.
 
-const API = 'https://api.github.com';
+// Monthly archive: one more private gist per month ("… archive · 2026-12"), with one file per day
+// ("2026-12-17.json") holding that day's last save. The backup page reads only the newest 500 versions
+// of the main gist, so days older than that are read from here. Days are never removed.
+
 const FILE = 'tiktok-import.json';
 const DESCRIPTION = 'Social Pulse: TikTok imports (backup kept by the dashboard)';
+const ARCHIVE = 'Social Pulse: TikTok imports archive · ';
+const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.json$/;
 
-export function createGistBackup({ token, gistId } = {}) {
+export function createGistBackup({ token, gistId, apiUrl } = {}) {
   if (!token) return null;
+  const API = apiUrl || 'https://api.github.com';
   let id = gistId || null;
   // Old versions never change, so each is fetched once.
   const revisions = new Map();
+  const remember = (key, value) => {
+    if (revisions.size >= 40) revisions.delete(revisions.keys().next().value);
+    revisions.set(key, value);
+  };
+  // 'YYYY-MM' → archive gist id.
+  const months = new Map();
   const call = async (method, url, body) => {
     const res = await fetch(url.startsWith('http') ? url : API + url, {
       method,
@@ -38,6 +50,26 @@ export function createGistBackup({ token, gistId } = {}) {
       if (list.length < 100) break;
     }
     return null;
+  }
+
+  /** Every archived day, newest first: [{ day, raw }]. One listing of the user's gists, without their contents. */
+  async function listArchive() {
+    const out = [];
+    for (let page = 1; page <= 10; page++) {
+      const list = await (await call('GET', `/gists?per_page=100&page=${page}`)).json();
+      for (const g of list) {
+        const month = g.description?.startsWith(ARCHIVE) && g.description.slice(ARCHIVE.length);
+        if (!/^\d{4}-\d{2}$/.test(month || '')) continue;
+        // Two archives for one month (two servers saving at once) are both read; new days go to one of them.
+        if (!months.has(month)) months.set(month, g.id);
+        for (const f of Object.values(g.files || {})) {
+          const day = f.filename?.match(DAY_FILE)?.[1];
+          if (day?.startsWith(month) && !out.some((x) => x.day === day)) out.push({ day, raw: f.raw_url });
+        }
+      }
+      if (list.length < 100) break;
+    }
+    return out.sort((a, b) => b.day.localeCompare(a.day));
   }
 
   return {
@@ -74,14 +106,37 @@ export function createGistBackup({ token, gistId } = {}) {
         const gist = await (await call('GET', `/gists/${id}/${version}`)).json();
         const f = gist.files?.[FILE];
         const text = !f ? '{}' : f.truncated ? await (await call('GET', f.raw_url)).text() : f.content;
-        if (revisions.size >= 40) revisions.delete(revisions.keys().next().value);
-        revisions.set(version, JSON.parse(text || '{}'));
+        remember(version, JSON.parse(text || '{}'));
       }
       return revisions.get(version);
     },
+    archived: listArchive,
+    /** One archived day: { state, savedAt }. `raw` is from archived(); it names one version of the file. */
+    async readArchived(raw) {
+      if (!revisions.has(raw)) {
+        const saved = await (await call('GET', raw)).json();
+        remember(raw, { state: saved.state || {}, savedAt: saved.savedAt || null });
+      }
+      return revisions.get(raw);
+    },
+    /** Saves `state` as the given day (YYYY-MM-DD) in that month's archive, making the month's gist if needed. */
+    async archiveDay(day, state, savedAt = new Date().toISOString()) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('Bad day');
+      const month = day.slice(0, 7);
+      const files = { [`${day}.json`]: { content: JSON.stringify({ day, savedAt, state }) } };
+      if (!months.has(month)) await listArchive();
+      const gid = months.get(month);
+      if (gid) {
+        // GitHub answers with every file of the month; it isn't needed.
+        return void (await call('PATCH', `/gists/${gid}`, { files })).body?.cancel();
+      }
+      const created = await (await call('POST', '/gists', { description: ARCHIVE + month, public: false, files })).json();
+      months.set(month, created.id);
+      console.log(`[tiktok import] started the archive for ${month} (gist ${created.id})`);
+    },
     async save(state) {
       const files = { [FILE]: { content: JSON.stringify(state) } };
-      if (await findGist()) return void (await call('PATCH', `/gists/${id}`, { files }));
+      if (await findGist()) return void (await call('PATCH', `/gists/${id}`, { files })).body?.cancel();
       const created = await (await call('POST', '/gists', { description: DESCRIPTION, public: false, files })).json();
       id = created.id;
       console.log(`[tiktok import] created a private backup gist (${id}). Optional: set GIST_ID=${id}`);

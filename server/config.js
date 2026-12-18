@@ -19,7 +19,8 @@ export const config = {
   hosted: !!env.RENDER || env.NODE_ENV === 'production',
 
   // Backup of TikTok imports in a private GitHub Gist (token needs the "gist" permission).
-  importBackup: { token: env.GITHUB_TOKEN?.trim() || '', gistId: env.GIST_ID?.trim() || '' },
+  // GITHUB_API_URL is only for tests (a stand-in for GitHub); leave it unset.
+  importBackup: { token: env.GITHUB_TOKEN?.trim() || '', gistId: env.GIST_ID?.trim() || '', apiUrl: env.GITHUB_API_URL?.trim() || '' },
 
   refresh: {
     newsMs: minutes(env.NEWS_REFRESH_MINUTES, 3),

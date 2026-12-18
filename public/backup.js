@@ -117,7 +117,15 @@ async function load(day = '') {
   // One entry per day with a save; the newest is the latest data.
   const days = data.days || [];
   $('#pickWrap').hidden = days.length < 1;
-  $('#day').innerHTML = days.map((d, i) => `<option value="${esc(d.day)}">${esc(dayLabel(d.day))}${i === 0 ? ' (latest)' : ''}</option>`).join('');
+  // Grouped by month, newest first, as the monthly archive keeps them.
+  const months = [];
+  for (const [i, d] of days.entries()) {
+    const m = d.day.slice(0, 7);
+    if (months.at(-1)?.m !== m) months.push({ m, opts: [] });
+    months.at(-1).opts.push(`<option value="${esc(d.day)}">${esc(dayLabel(d.day))}${i === 0 ? ' (latest)' : ''}</option>`);
+  }
+  const monthName = (m) => new Date(`${m}-15T12:00:00+08:00`).toLocaleDateString('en-MY', { timeZone: MY, month: 'long', year: 'numeric' });
+  $('#day').innerHTML = months.map(({ m, opts }) => `<optgroup label="${esc(monthName(m))}">${opts.join('')}</optgroup>`).join('');
   if (data.day) $('#day').value = data.day;
   const past = fromGist && days.length && data.day !== days[0].day;
   $('#title').textContent = past ? `📅 ${dayLabel(data.day)}` : fromGist ? '✓ Your imports are backed up' : data.error ? '⚠ Could not read the backup' : data.status === 'off' ? 'No backup set up' : 'No backup saved yet';
@@ -125,7 +133,8 @@ async function load(day = '') {
   $('#msg').textContent = past
     ? `Showing your data as it was at the end of ${niceDay(data.day)} (last saved ${when(data.savedAt)}). Each list shows when it was imported. Pick the newest date to see the latest.`
     : fromGist
-    ? `Saved in your private GitHub Gist, last saved ${when(data.savedAt)}. Every click of "Send to Social Pulse" updates it, and the dashboard reloads it after a restart. Use "Pulled on" to see an earlier day.`
+    ? `Saved in your private GitHub Gist, last saved ${when(data.savedAt)}. Every click of "Send to Social Pulse" updates it, and the dashboard reloads it after a restart. Use "Pulled on" to see an earlier day: each day is also kept in a monthly archive, so old days don't run out.` +
+      (data.archive === 'failed' ? ' ⚠ The last save to the monthly archive failed; it is retried on the next import.' : '')
     : data.error
       ? `${data.error} Showing what this dashboard has instead.`
       : data.status === 'off'
