@@ -111,8 +111,20 @@
         for (let j = i + 1; j < nums.length && run.length < MAX_CARDS; j++) if (nums[j].n === run[run.length - 1].n + 1) run.push(nums[j]);
         if (run.length > best.length) best = run;
       }
+      // The rank numbers of one list look alike. A number that only happens to come next (a video's "101"
+      // comments below a top-100 list) doesn't, and would pull that whole part of the page into the list.
+      const look = (el) => `${el.tagName}.${el.getAttribute('class') || ''}<${el.parentElement?.tagName}.${el.parentElement?.getAttribute('class') || ''}`;
+      const tally = new Map();
+      for (const x of best) tally.set(look(x.el), (tally.get(look(x.el)) || 0) + 1);
+      const [usual, many] = [...tally.entries()].sort((a, b) => b[1] - a[1])[0] || [];
+      // Only numbers past the end of the list are dropped (the selected item's own number may look different).
+      if (many >= best.length * 0.6) while (best.length && look(best[best.length - 1].el) !== usual) best.pop();
       if (best.length < 3) return { cards: [], ranks: new Map() };
-      const cards = cardsFrom(best.map((x) => x.el));
+      // And a list's cards are alike in size: one far bigger than the rest holds more than a list item.
+      const sized = cardsFrom(best.map((x) => x.el));
+      const lengths = sized.map((c) => c.textContent.length).sort((a, b) => a - b);
+      const middle = lengths[Math.floor(lengths.length / 2)] || 0;
+      const cards = sized.length >= 5 ? sized.filter((c) => c.textContent.length <= Math.max(middle * 8, 400)) : sized;
       const ranks = new Map();
       for (const c of cards) {
         const hit = best.find((x) => c.contains(x.el));
@@ -312,7 +324,7 @@
     const pageText = text(document.body).slice(0, 20000);
     const payload = {
       // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-      v: 16,
+      v: 17,
       filters,
       audience,
       pageUrl: location.href,
