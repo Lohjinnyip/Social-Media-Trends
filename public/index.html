@@ -133,8 +133,12 @@
 
   <div id="view-watch" class="view" hidden>
   <main class="trends">
+    <div class="panel" id="savedPanel">
+      <div class="panel-head"><h2>⭐ Saved videos <span class="muted" id="savedCount"></span></h2></div>
+      <div id="savedVideos" class="video-grid"></div>
+    </div>
     <div class="panel" id="watchPanel">
-      <div class="panel-head"><h2>👀 Watching <span class="muted" id="watchCount"></span></h2></div>
+      <div class="panel-head"><h2>👀 Hashtags, topics &amp; sounds <span class="muted" id="watchCount"></span></h2></div>
       <div id="watchList" class="watch-list"></div>
       <p class="muted watch-empty watch-how" id="watchHow" hidden></p>
     </div>
@@ -186,6 +190,7 @@
         <p class="vid-note muted" id="vidNote" hidden></p>
         <iframe id="vidFrame" title="Video player" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe>
         <div class="vid-actions">
+          <button type="button" class="btn vsave-btn" id="vidSave" hidden>☆ Save</button>
           <a class="btn" id="vidCreator" target="_blank" rel="noopener">Creator's page ↗</a>
           <a class="btn primary" id="vidOpen" target="_blank" rel="noopener">Open ↗</a>
         </div>

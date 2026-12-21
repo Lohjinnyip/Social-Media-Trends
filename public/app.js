@@ -258,6 +258,8 @@ function openVideo(v) {
   showVideoDetails(v);
   $('#vidOpen').href = v.url;
   $('#vidOpen').textContent = `Open on ${PLATFORM_NAMES[v.platform]} ↗`;
+  vidNowId = v.id;
+  showVidSave();
   const cu = creatorUrl(v);
   $('#vidCreator').hidden = !cu;
   if (cu) $('#vidCreator').href = cu;
@@ -411,14 +413,28 @@ document.addEventListener('click', (e) => {
   const a = e.target.closest('a[data-play]');
   // Ctrl/Shift/middle-click still opens the platform in a new tab.
   if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
-  const v = PLATFORMS.flatMap((p) => state.videos?.[p] || []).find((x) => x.id === a.dataset.play);
+  const v = findVideo(a.dataset.play);
   if (!v || !(embedOf(v) || directVideo(v))) return;
   e.preventDefault();
   openVideo(v);
 });
 
-function videoCard(v, i) {
+/** A video by id: in the current lists, else its saved copy (Watching tab). */
+const liveVideo = (id) => PLATFORMS.flatMap((p) => state.videos?.[p] || []).find((x) => x.id === id);
+function findVideo(id) {
+  const live = liveVideo(id);
+  if (live) return live;
+  const w = (state.watch || []).find((x) => x.kind === 'video' && x.key === id);
+  return w?.video ? { ...w.video, id: w.key, stats: w.video.stats || {} } : null;
+}
+/** A video card. `saved` is its entry in the watchlist when drawn in the Watching tab ({ at, live }). */
+function videoCard(v, i, saved) {
   const s = v.sound;
+  const on = watching('video', v.id);
+  const saveBtn = `<button type="button" class="vsave${on ? ' on' : ''}" data-save-video="${esc(v.id)}" title="${on ? 'Saved in 👀 Watching: click to remove it' : 'Keep this video in 👀 Watching, even after it drops out of the trending lists'}">${on ? '★ Saved' : '☆ Save'}</button>`;
+  const when = saved
+    ? `<span title="${saved.live ? 'Still in the trending videos: these are its newest numbers' : 'No longer in the trending videos: these are its numbers from when it was saved'}">Saved ${ago(saved.at) || ''}${saved.live ? ' · 🔥 trending' : ''}</span>`
+    : `<span>${ago(v.postedAt)}</span>${v.velocity ? `<span class="velocity">🔥 ${fmt(v.velocity)}/hr</span>` : ''}`;
   const soundHtml = s
     ? `<a class="soundchip ${s.original ? 'original' : ''}" href="${esc(s.url || v.url)}" target="_blank" rel="noopener" title="${esc(s.title)}${s.author ? ' · ' + esc(s.author) : ''}">${s.original ? '🎙' : '♪'} <span>${esc(s.title)}${s.author ? ' · ' + esc(s.author) : ''}</span></a>`
     : '';
@@ -428,7 +444,8 @@ function videoCard(v, i) {
     <a class="thumb" href="${esc(v.url)}" target="_blank" rel="noopener"${embedOf(v) || directVideo(v) ? ` data-play="${esc(v.id)}" title="Play here (Ctrl+click opens ${PLATFORM_NAMES[v.platform]})"` : ''}>
       ${thumb ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(thumb)}" data-fb="${esc(media(thumbFallback))}" alt="" onerror="if (this.dataset.fb) { this.src = this.dataset.fb; this.dataset.fb = ''; } else this.remove()">` : ''}
       ${!thumb && v.caption ? `<span class="textpost">${esc(v.caption.slice(0, 400))}</span>` : '<span class="noimg">▶</span>'}
-      <span class="rank">#${i + 1}</span>
+      ${thumb && v.caption ? `<span class="textpost fb-text">${esc(v.caption.slice(0, 400))}</span>` : ''}
+      ${saved ? '' : `<span class="rank">#${i + 1}</span>`}
       <span class="pbadge ${v.platform}">${{ instagram: 'IG', facebook: 'FB', youtube: v.isShort ? 'YT Shorts' : 'YouTube', tiktok: 'TikTok' }[v.platform]}</span>
       <div class="overlay-stats">
         ${v.stats.views ? `<span>▶ ${fmt(v.stats.views)}</span>` : ''}
@@ -441,7 +458,7 @@ function videoCard(v, i) {
       <div class="author">${creatorUrl(v) ? `<a href="${esc(creatorUrl(v))}" target="_blank" rel="noopener" title="Creator's page">${esc(v.author?.name || v.author?.handle)}</a>` : esc(v.author?.name || v.author?.handle || 'Unknown')}${v.author?.handle && v.author.handle !== v.author.name ? ` <span class="muted">@${esc(v.author.handle)}</span>` : ''}</div>
       <div class="caption" title="${esc(v.caption)}">${esc(v.caption) || '<i>No caption</i>'}</div>
       ${soundHtml}
-      <div class="vfoot"><span>${ago(v.postedAt)}</span>${v.velocity ? `<span class="velocity">🔥 ${fmt(v.velocity)}/hr</span>` : ''}</div>
+      <div class="vfoot">${when}${saveBtn}</div>
     </div>
   </article>`;
 }
@@ -483,7 +500,7 @@ function renderVideos() {
     if (running) return ($('#videos').innerHTML = Array(8).fill('<div class="skeleton"></div>').join(''));
     return ($('#videos').innerHTML = `<div class="empty" style="grid-column:1/-1">No videos yet.<br>${[...errors, ...notConn].map(esc).join('<br>')}</div>`);
   }
-  $('#videos').innerHTML = list.slice(0, 120).map(videoCard).join('');
+  $('#videos').innerHTML = list.slice(0, 120).map((v, i) => videoCard(v, i)).join('');
 }
 
 // ── Platform buttons for the Sounds and Hashtags panels ──
@@ -1394,6 +1411,7 @@ const placeText = (p) => `#${p.place}${p.move === 'new' ? ' NEW' : p.move > 0 ? 
 /** Where a pinned item is now: [{ text, move }], and whether it's on any list. */
 function watchStatus(w) {
   const lines = [];
+  if (w.kind === 'video') return lines;
   if (w.kind === 'tag') {
     for (const type of ['hashtags', 'topics']) for (const p of placesOf(type, w.key)) lines.push({ text: `${tagName(type, p.tag)} ${placeText(p)}`, move: p.move });
     const d = (state.hashtags || []).find((h) => h.name === w.key);
@@ -1424,13 +1442,26 @@ function watchNotes() {
 }
 
 function renderWatch() {
-  const list = state.watch || [];
+  const all = state.watch || [];
+  const saved = all.filter((w) => w.kind === 'video' && w.video).reverse();
+  const list = all.filter((w) => w.kind !== 'video');
   $('#watchCount').textContent = list.length ? `· ${list.length}` : '';
-  $('#watchTabCount').textContent = list.length || '';
+  $('#watchTabCount').textContent = all.length || '';
   // A view-only visitor sees the owner's pins, but not the how-to for pinning (nor the tab, while nothing is pinned).
-  $('#watchTab').hidden = !list.length && role === 'viewer';
+  $('#watchTab').hidden = !all.length && role === 'viewer';
   if ($('#watchTab').hidden && ui.tab === 'watch') showTab('social');
-  const how = `• <b>Hashtag or topic:</b> click its name in <i>Trends &amp; News → Trending hashtags</i> or <i>Videos → This week</i> (or 📈 next to a hashtag in a video), then <b>☆ Watch</b>.<br>
+  // Saved videos, newest saved first: the newest numbers while the video is still trending, else the saved copy.
+  $('#savedPanel').hidden = !saved.length && role === 'viewer';
+  $('#savedCount').textContent = saved.length ? `· ${saved.length}` : '';
+  $('#savedVideos').innerHTML = saved.length
+    ? saved.map((w, i) => {
+      const live = liveVideo(w.key);
+      return videoCard(live || findVideo(w.key), i, { at: w.at, live: !!live });
+    }).join('')
+    : '<p class="muted watch-empty">No saved videos yet. Press <b>☆ Save</b> under any video in <i>Videos</i> (or in its pop-up) to keep it here. It stays until you remove it, even after it drops out of the trending lists.</p>';
+  $('#watchPanel').hidden = !list.length && role === 'viewer';
+  const how = `• <b>Video:</b> press <b>☆ Save</b> under it in <i>Videos</i> (it goes under Saved videos above).<br>
+      • <b>Hashtag or topic:</b> click its name in <i>Trends &amp; News → Trending hashtags</i> or <i>Videos → This week</i> (or 📈 next to a hashtag in a video), then <b>☆ Watch</b>.<br>
       • <b>Sound:</b> press <b>☆</b> in its row under <i>Trends &amp; News → Sounds &amp; music</i>.`;
   $('#watchHow').hidden = !list.length || role === 'viewer';
   $('#watchHow').innerHTML = `To pin more:<br>${how}`;
@@ -1450,16 +1481,19 @@ function renderWatch() {
 }
 
 async function setWatch(item, on) {
-  const r = await postWithPassword('/api/watch', { kind: item.kind, key: item.key, label: item.label, hist: item.hist, on }, on ? 'Watch' : 'Unpin');
+  const isVideo = item.kind === 'video';
+  const r = await postWithPassword('/api/watch', { kind: item.kind, key: item.key, label: item.label, hist: item.hist, video: item.video, on }, isVideo ? (on ? 'Save' : 'Remove') : on ? 'Watch' : 'Unpin');
   if (r?.cancelled) return false;
   if (!r) return toast('Could not reach server'), false;
   if (r.error) return toast(r.error), false;
-  toast(on ? `★ Watching ${item.label}` : 'Unpinned');
+  toast(isVideo ? (on ? '★ Saved in 👀 Watching' : 'Removed from saved videos') : on ? `★ Watching ${item.label}` : 'Unpinned');
   // Shown now; the live update that follows says the same.
-  const others = (state.watch || []).filter((w) => watchKey(w.kind, w.key) !== watchKey(item.kind, item.key));
-  state.watch = on ? [...others, { kind: item.kind, key: item.key, label: item.label, hist: item.hist }] : others;
+  const old = (state.watch || []).find((w) => watchKey(w.kind, w.key) === watchKey(item.kind, item.key));
+  const others = (state.watch || []).filter((w) => w !== old);
+  state.watch = on ? [...others, { kind: item.kind, key: item.key, label: item.label, hist: item.hist, video: item.video, at: old?.at || new Date().toISOString() }] : others;
   render();
   if ($('#itemDialog').open) showItemWatch();
+  if ($('#vidDialog').open) showVidSave();
   return true;
 }
 /** Everything the pop-up and the pin need about a hashtag/topic name or a dashboard sound key. */
@@ -1475,7 +1509,38 @@ function itemInfo(kind, key) {
   const w = (state.watch || []).find((x) => x.kind === 'sound' && x.key === key);
   return { kind, key, label: s ? [s.title, s.author].filter(Boolean).join(' · ') : w?.label || key, hist: s?.histKey || w?.hist || null, url: s?.url || null, sound: s };
 }
+/** What saving a video sends: a copy of its card, kept after it leaves the trending lists. */
+function videoItem(id) {
+  const v = findVideo(id);
+  if (!v) return null;
+  const label = [v.author?.name || v.author?.handle, (v.caption || '').slice(0, 80)].filter(Boolean).join(' · ') || PLATFORM_NAMES[v.platform];
+  const video = {
+    platform: v.platform, url: v.url, caption: v.caption, author: v.author, thumbnail: v.thumbnail || igPicture(v) || undefined,
+    thumbnailFallback: v.thumbnailFallback, videoUrl: v.videoUrl, stats: v.stats, postedAt: v.postedAt, isShort: v.isShort,
+    isVideo: v.isVideo, hashtags: v.hashtags, sound: v.sound && { title: v.sound.title, author: v.sound.author, url: v.sound.url, original: v.sound.original },
+  };
+  return { kind: 'video', key: id, label, video };
+}
+async function toggleSaveVideo(id, btn) {
+  const it = videoItem(id);
+  if (!it) return toast('That video is no longer on the dashboard');
+  if (btn) btn.disabled = true;
+  await setWatch(it, !watching('video', id));
+  if (btn) btn.disabled = false;
+}
+let vidNowId = null;
+function showVidSave() {
+  const b = $('#vidSave');
+  const on = watching('video', vidNowId);
+  b.hidden = !vidNowId || role === 'viewer';
+  b.textContent = on ? '★ Saved' : '☆ Save';
+  b.classList.toggle('on', on);
+  b.title = on ? 'Saved in 👀 Watching: click to remove it' : 'Keep this video in 👀 Watching, even after it drops out of the trending lists';
+}
+$('#vidSave').addEventListener('click', (e) => vidNowId && toggleSaveVideo(vidNowId, e.currentTarget));
 document.addEventListener('click', async (e) => {
+  const sv = e.target.closest('[data-save-video]');
+  if (sv) return toggleSaveVideo(sv.dataset.saveVideo, sv);
   const star = e.target.closest('[data-watch-sound]');
   if (star) {
     const it = itemInfo('sound', star.dataset.watchSound);

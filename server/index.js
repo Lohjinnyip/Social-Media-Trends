@@ -378,6 +378,7 @@ function snapshot() {
 /** The watchlist, each with the lists whose newest pull dropped it (where it was on the pull before). */
 function watchStatus() {
   return imports.watch().map((w) => {
+    if (w.kind === 'video') return w;
     const dropped = w.kind === 'sound'
       ? (w.hist ? moves.droppedFrom('songs', w.hist).map((tag) => ({ type: 'songs', tag })) : [])
       : ['hashtags', 'topics'].flatMap((type) => moves.droppedFrom(type, w.key).map((tag) => ({ type, tag })));
@@ -677,19 +678,54 @@ app.delete('/api/import/tiktok/:type', requireRefreshPassword, async (req, res) 
 
 // ── Watchlist, item history and the week's summary ──
 // Pin or unpin a hashtag/topic (kind 'tag', key = its name) or a sound (kind 'sound', key = the dashboard's sound key;
-// hist = its key in the TikTok song lists, for movement and history).
+// hist = its key in the TikTok song lists, for movement and history), or save a video (kind 'video', key = its id,
+// video = a copy of the card, so it stays after the video drops out of the trending lists).
 const MAX_WATCH = 200;
+const MAX_SAVED_VIDEOS = 500;
+const KINDS = ['tag', 'sound', 'video'];
 const str = (v, max = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
-app.post('/api/watch', express.json({ limit: '4kb' }), requireRefreshPassword, async (req, res) => {
-  const kind = req.body?.kind === 'sound' ? 'sound' : req.body?.kind === 'tag' ? 'tag' : null;
+const httpsUrl = (v) => (typeof v === 'string' && /^https:\/\/[^\s"<>]+$/.test(v) ? v.slice(0, 2000) : undefined);
+const count = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : 0);
+/** A saved video's copy of its card: only the fields the card shows, checked. */
+function videoCopy(v) {
+  if (!v || typeof v !== 'object' || !PLATFORM_KEYS.includes(v.platform) || !httpsUrl(v.url)) return null;
+  const st = v.stats || {};
+  const s = v.sound && typeof v.sound === 'object' ? v.sound : null;
+  return {
+    platform: v.platform,
+    url: httpsUrl(v.url),
+    caption: str(v.caption, 1000) || '',
+    author: { name: str(v.author?.name, 120) || undefined, handle: str(v.author?.handle, 120) || undefined, url: httpsUrl(v.author?.url) },
+    thumbnail: httpsUrl(v.thumbnail),
+    thumbnailFallback: httpsUrl(v.thumbnailFallback),
+    videoUrl: httpsUrl(v.videoUrl),
+    stats: { views: count(st.views), likes: count(st.likes), comments: count(st.comments), shares: count(st.shares) },
+    postedAt: Number.isFinite(Date.parse(v.postedAt)) ? new Date(v.postedAt).toISOString() : undefined,
+    isShort: v.isShort === true || undefined,
+    isVideo: v.isVideo === true || undefined,
+    hashtags: Array.isArray(v.hashtags) ? v.hashtags.map((h) => str(h, 100)).filter(Boolean).slice(0, 30) : undefined,
+    sound: s && str(s.title) ? { title: str(s.title), author: str(s.author) || undefined, url: httpsUrl(s.url), original: s.original === true || undefined } : undefined,
+  };
+}
+app.post('/api/watch', express.json({ limit: '24kb' }), requireRefreshPassword, async (req, res) => {
+  const kind = KINDS.includes(req.body?.kind) ? req.body.kind : null;
   let key = str(req.body?.key);
   if (!kind || !key) return res.status(400).json({ error: 'Nothing to pin.' });
   if (kind === 'tag') key = key.toLowerCase().replace(/^#/, '');
-  const list = imports.watch().filter((w) => !(w.kind === kind && w.key === key));
+  const old = imports.watch().find((w) => w.kind === kind && w.key === key);
+  const list = imports.watch().filter((w) => w !== old);
   const on = req.body?.on !== false;
   if (on) {
-    if (list.length >= MAX_WATCH) return res.status(400).json({ error: `The watchlist is full (${MAX_WATCH}). Unpin something first.` });
-    list.push({ kind, key, label: str(req.body?.label) || key, hist: str(req.body?.hist) || undefined, at: new Date().toISOString() });
+    let video;
+    if (kind === 'video') {
+      video = videoCopy(req.body?.video);
+      if (!video) return res.status(400).json({ error: 'That video could not be saved.' });
+      if (!old && list.filter((w) => w.kind === 'video').length >= MAX_SAVED_VIDEOS) return res.status(400).json({ error: `Saved videos are full (${MAX_SAVED_VIDEOS}). Remove one first.` });
+    } else if (!old && list.filter((w) => w.kind !== 'video').length >= MAX_WATCH) {
+      return res.status(400).json({ error: `The watchlist is full (${MAX_WATCH}). Unpin something first.` });
+    }
+    // Saving again keeps the date it was first saved.
+    list.push({ kind, key, label: str(req.body?.label) || key, hist: str(req.body?.hist) || undefined, video, at: old?.at || new Date().toISOString() });
   }
   await imports.setWatch(list);
   broadcast();
