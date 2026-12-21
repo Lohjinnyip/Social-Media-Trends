@@ -14,6 +14,13 @@ function media(url) {
     return isIgPicture || MEDIA_HOSTS.some((d) => h === d || h.endsWith('.' + d)) ? `/api/media?url=${encodeURIComponent(url)}` : url;
   } catch { return ''; }
 }
+// Song covers that failed to load (expired or removed on TikTok): shown as an icon from then on,
+// so redrawing the list doesn't ask for them again.
+const badCovers = new Set();
+window.coverFailed = (img, icon) => {
+  badCovers.add(img.getAttribute('src'));
+  img.replaceWith(icon);
+};
 // Instagram post code from its link, e.g. instagram.com/p/DhGTdRXTZN_/ → DhGTdRXTZN_
 const igCode = (v) => v.platform === 'instagram' && String(v.url || '').match(/instagram\.com\/(?:p|reel|tv)\/([\w-]+)/)?.[1];
 // A picture link that doesn't expire, for Reels saved without one (or whose saved one has expired).
@@ -542,7 +549,7 @@ function renderSounds() {
     const link = s.url || s.examples?.[0]?.url || '#';
     return `<div class="srow">
       <span class="n">${i + 1}</span>
-      <a class="scover" href="${esc(link)}" target="_blank" rel="noopener">${s.cover ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(media(s.cover))}" alt="" onerror="this.remove()">` : s.original ? '🎙' : '♪'}</a>
+      <a class="scover" href="${esc(link)}" target="_blank" rel="noopener">${s.cover && !badCovers.has(media(s.cover)) ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(media(s.cover))}" alt="" onerror="coverFailed(this, '${s.original ? '🎙' : '♪'}')">` : s.original ? '🎙' : '♪'}</a>
       <div style="min-width:0">
         <a class="stitle" href="${esc(link)}" target="_blank" rel="noopener" title="${esc(s.title)}">${esc(s.title)}</a>
         <div class="smeta">

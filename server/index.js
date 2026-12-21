@@ -795,12 +795,25 @@ const allowedHost = (h) => MEDIA_HOSTS.some((d) => h === d || h.endsWith(`.${d}`
 const IG_PICTURE = /^\/(p|reel|tv)\/[\w-]+\/media\/?$/;
 const allowedMedia = (u) => allowedHost(u.hostname) || (u.hostname === 'www.instagram.com' && IG_PICTURE.test(u.pathname));
 
+// Links the CDN said are gone (expired or removed): answered at once for 6 hours instead of asking again.
+const GONE = [403, 404, 410];
+const GONE_MS = 6 * 3600_000;
+const goneMedia = new Map();
+function mediaGone(url) {
+  if (goneMedia.size >= 1000) goneMedia.delete(goneMedia.keys().next().value);
+  goneMedia.set(url, Date.now() + GONE_MS);
+}
+
 app.get('/api/media', async (req, res) => {
   // The 20 s limit is for the reply to start. A video may then stream for minutes, so the timer is
   // cleared once headers arrive; the download stops when the viewer closes the player instead.
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 20_000);
   res.on('close', () => { clearTimeout(timer); ac.abort(); });
+  if (goneMedia.get(String(req.query.url)) > Date.now()) {
+    clearTimeout(timer);
+    return res.set('Cache-Control', `public, max-age=${GONE_MS / 1000}`).status(404).end();
+  }
   try {
     let target = new URL(String(req.query.url || ''));
     for (let hop = 0; hop < 4; hop++) {
@@ -814,7 +827,13 @@ app.get('/api/media', async (req, res) => {
         target = new URL(upstream.headers.get('location'), target);
         continue;
       }
-      if (!upstream.ok || !upstream.body) return res.status(upstream.status || 502).end();
+      if (!upstream.ok || !upstream.body) {
+        if (GONE.includes(upstream.status)) {
+          mediaGone(String(req.query.url));
+          res.set('Cache-Control', `public, max-age=${GONE_MS / 1000}`);
+        }
+        return res.status(upstream.status || 502).end();
+      }
       res.status(upstream.status);
       for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
         const v = upstream.headers.get(h);
