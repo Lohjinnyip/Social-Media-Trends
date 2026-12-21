@@ -25,6 +25,7 @@ import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLike
 import { scoreVideo } from './providers/util.js';
 import { createTrendMoves, MOVE_TYPES, itemKey } from './trendMoves.js';
 import { createHistory } from './history.js';
+import { addPull, topPosts, sourceReport, currentSources } from './postLog.js';
 import { createAuth } from './auth.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -102,6 +103,9 @@ function saveCache() {
   }, 1000);
 }
 
+// The paid sources whose posts are kept for the week (postLog.js).
+const LOGGED = ['instagram', 'facebook'];
+
 async function refresh(name) {
   const src = SOURCES[name];
   const d = data[name];
@@ -119,7 +123,9 @@ async function refresh(name) {
     console.log(`[${name}] refreshed in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
     saveCache();
     // Paid results also go into the backup, so a restart on a wiped disk doesn't pay for them again.
-    if (src.paid) imports.setPaid(name, { payload: d.payload, updatedAt: d.updatedAt }).catch((e) => console.error(`[${name}] could not keep the result:`, e.message));
+    // Instagram's and Facebook's posts also go into the week's log (top posts, how each hashtag and account did).
+    const log = LOGGED.includes(name) ? (l) => addPull(l, name, d.payload, d.updatedAt) : null;
+    if (src.paid) imports.setPaid(name, { payload: d.payload, updatedAt: d.updatedAt }, log).catch((e) => console.error(`[${name}] could not keep the result:`, e.message));
   } catch (e) {
     d.error = e.message;
     d.fails = (d.fails || 0) + 1;
@@ -707,7 +713,16 @@ app.post('/api/watch', express.json({ limit: '4kb' }), requireRefreshPassword, a
 
 // ── ⚙ Apify settings: what the paid pulls ask for, and when. Owner only; saving needs the password. ──
 app.get('/api/apify-settings', auth.ownerOnly, async (_req, res) => {
-  res.set('Cache-Control', 'no-store').json({ ...apifySettings.view(), estimate: apifyEstimate(), usage: await apifyUsage() });
+  res.set('Cache-Control', 'no-store').json({ ...apifySettings.view(), estimate: apifyEstimate(), usage: await apifyUsage(), report: apifyReport() });
+});
+/** How each hashtag and account did over the last 7 days, per platform (from the week's log). */
+function apifyReport() {
+  const now = currentSources(config);
+  return Object.fromEntries(LOGGED.map((p) => [p, sourceReport(imports.postLog(), p, now[p])]));
+}
+// This month's Apify spend, for the dashboard's warning banner (checked every half hour).
+app.get('/api/apify-usage', auth.ownerOnly, async (_req, res) => {
+  res.set('Cache-Control', 'no-store').json({ usage: config.apifyToken ? await apifyUsage() : null });
 });
 // The price of values not saved yet, for the panel's live estimate.
 app.post('/api/apify-settings/estimate', express.json({ limit: '16kb' }), auth.ownerOnly, (req, res) => {
@@ -725,7 +740,7 @@ app.post('/api/apify-settings', express.json({ limit: '16kb' }), auth.ownerOnly,
   // A platform just switched on pulls now; everything else applies to the next pull.
   checkPaid();
   broadcast();
-  res.json({ ...apifySettings.view(), estimate: apifyEstimate() });
+  res.json({ ...apifySettings.view(), estimate: apifyEstimate(), report: apifyReport() });
 });
 
 // ── View-only share links (like a Google Drive link): whoever opens one sees the dashboard but can't change it ──
@@ -764,7 +779,10 @@ app.get('/api/history', async (req, res) => {
 
 app.get('/api/weekly', async (_req, res) => {
   try {
-    res.set('Cache-Control', 'no-store').json(await history.weekly());
+    const week = await history.weekly();
+    // Top posts: TikTok's from the archive (history.js), Instagram's and Facebook's from the week's log.
+    const posts = { tiktok: week.posts?.tiktok || [], ...Object.fromEntries(LOGGED.map((p) => [p, topPosts(imports.postLog(), p)])) };
+    res.set('Cache-Control', 'no-store').json({ ...week, posts });
   } catch (e) {
     res.status(502).json({ error: `Could not read the archive: ${e.message}` });
   }
@@ -820,6 +838,11 @@ apifySettings.apply();
 for (const [name, saved] of Object.entries(imports.paid())) {
   const d = data[name];
   if (d && saved?.updatedAt && (!d.updatedAt || saved.updatedAt > d.updatedAt)) Object.assign(d, { payload: saved.payload, updatedAt: saved.updatedAt });
+}
+// Results from before the week's log existed (or newer than it, from this machine's cache) start it off.
+for (const name of LOGGED) {
+  const d = data[name];
+  if (d.updatedAt && d.payload) imports.seedPostLog((l) => addPull(l, name, d.payload, d.updatedAt));
 }
 // In the background: reading earlier days from GitHub shouldn't hold up startup.
 moves.run().then(() => history.weekly()).catch((e) => console.error('[history] could not read the archive:', e.message));

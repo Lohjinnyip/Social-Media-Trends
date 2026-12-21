@@ -1,6 +1,6 @@
 import { config, apifyFor, perItem } from '../config.js';
 import { runActor } from './apify.js';
-import { pick, toNum, toIso, scoreVideo, dedupe, hashtagsFrom } from './util.js';
+import { pick, toNum, toIso, scoreVideo, dedupe, hashtagsFrom, tagKey, accountKey, createTally } from './util.js';
 
 const ACTOR = 'apify/instagram-hashtag-scraper';
 // Newest Reels of chosen accounts (IG_PAGES).
@@ -23,6 +23,16 @@ export const instagramStatus = () => {
     hint: 'Set APIFY_TOKEN, or IG_GRAPH_TOKEN + IG_BUSINESS_USER_ID for the Meta Graph API.',
   };
 };
+
+// The hashtag or account a result came from: Apify gives the page it read (…/explore/tags/<tag> or the profile).
+function igVia(it, run) {
+  const u = String(it.inputUrl || '');
+  const tag = u.match(/\/explore\/tags\/([^/?#]+)/i)?.[1];
+  if (tag) return tagKey(decodeURIComponent(tag));
+  if (u) return accountKey(u);
+  if (run.what === 'pages') return it.ownerUsername ? accountKey(it.ownerUsername) : null;
+  return run.asked.length === 1 ? run.asked[0] : null;
+}
 
 const igPicture = (code) => (code ? `https://www.instagram.com/p/${code}/media/?size=l` : null);
 
@@ -131,27 +141,42 @@ async function fillVideoFiles(videos, partialErrors) {
 
 export async function fetchInstagramVideos() {
   let videos;
+  let sources;
   const partialErrors = [];
   if (apifyFor('instagram')) {
     const { hashtags, hashtagPosts, pages, pagePosts } = config.instagram;
     const since = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
     const runs = [
-      hashtags.length && { what: 'hashtags', run: () => runActor(ACTOR, { hashtags, resultsType: 'reels', resultsLimit: perItem(hashtagPosts, hashtags.length) }, { paidItems: hashtagPosts }) },
-      pages.length && { what: 'pages', run: () => runActor(PAGE_ACTOR, { username: pages, resultsLimit: perItem(pagePosts, pages.length), onlyPostsNewerThan: since, skipPinnedPosts: true }, { paidItems: pagePosts }) },
+      hashtags.length && { what: 'hashtags', asked: hashtags.map(tagKey), run: () => runActor(ACTOR, { hashtags, resultsType: 'reels', resultsLimit: perItem(hashtagPosts, hashtags.length) }, { paidItems: hashtagPosts }) },
+      pages.length && { what: 'pages', asked: pages.map(accountKey), run: () => runActor(PAGE_ACTOR, { username: pages, resultsLimit: perItem(pagePosts, pages.length), onlyPostsNewerThan: since, skipPinnedPosts: true }, { paidItems: pagePosts }) },
     ].filter(Boolean);
     if (!runs.length) throw new Error('Set IG_HASHTAGS or IG_PAGES');
     const done = await Promise.allSettled(runs.map((r) => r.run()));
-    const items = [];
-    done.forEach((d, i) => (d.status === 'fulfilled' ? items.push(...d.value) : partialErrors.push(`${runs[i].what}: ${d.reason.message}`)));
+    const { tally, post, error } = createTally(runs.flatMap((r) => r.asked));
+    sources = tally;
+    videos = [];
+    done.forEach((d, i) => {
+      const run = runs[i];
+      if (d.status !== 'fulfilled') {
+        partialErrors.push(`${run.what}: ${d.reason.message}`);
+        for (const k of run.asked) error(k, d.reason.message);
+        return;
+      }
+      for (const it of d.value) {
+        const via = igVia(it, run);
+        // An account that has no new Reels, is private or doesn't exist comes back as an error item.
+        if (it.error) { error(via, it.errorDescription || it.error); continue; }
+        if (!(it.type === 'Video' || it.videoUrl || it.productType === 'clips' || it.videoPlayCount)) continue;
+        post(via);
+        videos.push({ ...normalizeApify(it), via });
+      }
+    });
     if (partialErrors.length === runs.length) throw new Error(partialErrors.join(' | '));
-    videos = items
-      .filter((i) => !i.error && (i.type === 'Video' || i.videoUrl || i.productType === 'clips' || i.videoPlayCount))
-      .map(normalizeApify);
     if (config.instagram.fillVideos) await fillVideoFiles(videos, partialErrors);
   } else if (useGraph()) {
     videos = await fetchViaGraph();
   } else {
     throw new Error('Instagram is not configured');
   }
-  return { videos: dedupe(videos).sort((a, b) => b.score - a.score), partialErrors };
+  return { videos: dedupe(videos).sort((a, b) => b.score - a.score), partialErrors, ...(sources && { sources }) };
 }

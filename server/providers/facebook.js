@@ -1,6 +1,6 @@
 import { config, apifyFor, perItem } from '../config.js';
 import { runActor } from './apify.js';
-import { pick, toNum, toIso, scoreVideo, dedupe, hashtagsFrom } from './util.js';
+import { pick, toNum, toIso, scoreVideo, dedupe, hashtagsFrom, tagKey, accountKey, createTally } from './util.js';
 
 const ACTOR = 'apify/facebook-posts-scraper';
 // Public posts with chosen hashtags (FB_HASHTAGS).
@@ -47,6 +47,13 @@ function isVideoPost(it) {
     /\/(videos|reel|watch)\//.test(String(pick(it, 'url', 'topLevelUrl', 'permalink_url') || '')) ||
     media.some((m) => /video/i.test(m.__typename || m.type || '') || m.videoUrl || m.playable_url)
   );
+}
+
+// The page or hashtag a result came from: page posts carry the page link asked for, hashtag posts the hashtag.
+function fbVia(it, run) {
+  if (run.what === 'hashtags') return it.hashtag ? tagKey(it.hashtag) : run.asked.length === 1 ? run.asked[0] : null;
+  const u = it.inputUrl || it.facebookUrl || (it.error && it.url);
+  return u ? accountKey(u) : run.asked.length === 1 ? run.asked[0] : null;
 }
 
 export function normalizeApify(it) {
@@ -117,17 +124,31 @@ export async function fetchFacebookVideos() {
     const { pages, pagePosts, hashtags, hashtagPosts } = config.facebook;
     const since = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10);
     const runs = [
-      pages.length && { what: 'pages', run: () => runActor(ACTOR, { startUrls: pages.map((url) => ({ url })), resultsLimit: perItem(pagePosts, pages.length), onlyPostsNewerThan: since }, { paidItems: pagePosts }) },
-      hashtags.length && { what: 'hashtags', run: () => runActor(HASHTAG_ACTOR, { keywordList: hashtags, resultsLimit: perItem(hashtagPosts, hashtags.length) }, { paidItems: hashtagPosts }) },
+      pages.length && { what: 'pages', asked: pages.map(accountKey), run: () => runActor(ACTOR, { startUrls: pages.map((url) => ({ url })), resultsLimit: perItem(pagePosts, pages.length), onlyPostsNewerThan: since }, { paidItems: pagePosts }) },
+      hashtags.length && { what: 'hashtags', asked: hashtags.map(tagKey), run: () => runActor(HASHTAG_ACTOR, { keywordList: hashtags, resultsLimit: perItem(hashtagPosts, hashtags.length) }, { paidItems: hashtagPosts }) },
     ].filter(Boolean);
     if (!runs.length) throw new Error('Set FB_PAGES or FB_HASHTAGS');
     const done = await Promise.allSettled(runs.map((r) => r.run()));
-    const items = [];
-    done.forEach((d, i) => (d.status === 'fulfilled' ? items.push(...d.value) : partialErrors.push(`${runs[i].what}: ${d.reason.message}`)));
+    const { tally, post, error } = createTally(runs.flatMap((r) => r.asked));
+    posts = [];
+    done.forEach((d, i) => {
+      const run = runs[i];
+      if (d.status !== 'fulfilled') {
+        partialErrors.push(`${run.what}: ${d.reason.message}`);
+        for (const k of run.asked) error(k, d.reason.message);
+        return;
+      }
+      for (const it of d.value) {
+        const via = fbVia(it, run);
+        // A page Facebook hides from logged-out visitors comes back as an error item.
+        if (it.error) { error(via, it.errorDescription || it.error); continue; }
+        post(via);
+        posts.push({ ...normalizeApify(it), via });
+      }
+    });
     if (partialErrors.length === runs.length) throw new Error(partialErrors.join(' | '));
-    posts = items.filter((i) => !i.error).map(normalizeApify);
     // Every post is paid for, so all are kept (photos and text too); videos rank first.
-    return { videos: dedupe(posts).sort((a, b) => b.isVideo - a.isVideo || b.score - a.score), partialErrors };
+    return { videos: dedupe(posts).sort((a, b) => b.isVideo - a.isVideo || b.score - a.score), partialErrors, sources: tally };
   } else if (useGraph()) {
     posts = await fetchViaGraph();
   } else {

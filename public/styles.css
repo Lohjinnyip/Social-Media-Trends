@@ -472,3 +472,28 @@ dialog.apify { width: min(680px, 96vw); max-height: 92vh; }
 @media (max-width: 560px) { .ap-body { grid-template-columns: 1fr; } }
 .apify legend i, .ap-head i { font-style: normal; font-weight: 400; color: var(--accent); font-size: 11px; margin-left: 6px; }
 .ap-note { flex: 1; min-width: 220px; margin: 0; font-size: 13px; }
+/* Apify spending warning (owner only): amber from 80% of the monthly limit, red at the limit */
+.remind.spend { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--panel)); }
+.remind.spend.over { border-left-color: var(--err); background: color-mix(in srgb, var(--err) 10%, var(--panel)); }
+.remind.spend .ri { white-space: normal; }
+/* This week → Top posts */
+.wpost-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: -4px 0 10px; }
+.wpost-recent { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.wpost-bar .btn { margin-left: auto; }
+.wposts { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.wposts a.wname { text-decoration: none; display: block; }
+.wposts li small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ⚙ Apify → how each hashtag and account did */
+.ap-report { grid-column: 1 / -1; margin-top: 10px; font-size: 12.5px; }
+.ap-report summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+.ap-report p { margin: 6px 0 0; }
+.ap-table { overflow-x: auto; margin-top: 6px; }
+.ap-table table { width: 100%; border-collapse: collapse; }
+.ap-table th, .ap-table td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.ap-table th { font-weight: 600; color: var(--muted); font-size: 11.5px; }
+.ap-table td:first-child { font-weight: 600; }
+.ap-table td:last-child { white-space: normal; min-width: 160px; }
+.ap-table tr.gone td { opacity: .6; }
+.ap-table a { color: var(--accent); }
+.ap-bad { color: var(--err); }
+.ap-meh { color: var(--warn); }

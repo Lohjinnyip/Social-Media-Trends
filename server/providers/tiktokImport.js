@@ -438,8 +438,9 @@ export function createImportStore(file, backup = null) {
   let archiveError = null;
   let queue = Promise.resolve();
   let backupQueue = Promise.resolve();
-  // The archive leaves out the last raw capture (it's only for fixing parsing problems) and the paid sources' results.
-  const forArchive = ({ lastRaw, readByTag, paid, apifySettings, ...rest }) => rest;
+  // The archive leaves out the last raw capture (it's only for fixing parsing problems), the paid sources' results
+  // and their week of posts (both only ever needed as they are now).
+  const forArchive = ({ lastRaw, readByTag, paid, apifySettings, postLog, ...rest }) => rest;
   /** Copies days that are in the backup's history but not yet in the monthly archive (e.g. from before the archive existed). */
   async function backfill() {
     const [history, archived] = await Promise.all([backup.history(), backup.archived()]);
@@ -672,10 +673,16 @@ export function createImportStore(file, backup = null) {
      * pay to pull them again, and a fixed pull day (SOCIAL_DAYS) knows it has already run.
      */
     paid: () => state.paid || {},
-    async setPaid(name, entry) {
+    /** `log`, if given, updates the week of posts (postLog.js) in the same save. */
+    async setPaid(name, entry, log) {
       state.paid = { ...state.paid, [name]: entry };
+      if (log) state.postLog = log(state.postLog);
       await persist();
     },
+    /** The week of Instagram and Facebook posts (see postLog.js). */
+    postLog: () => state.postLog || {},
+    /** Fills the week of posts from saved results (no save: the next pull saves it). */
+    seedPostLog(log) { state.postLog = log(state.postLog); },
     /** The ⚙ Apify settings changed in the dashboard: { values, savedAt } (see apifySettings.js). Backed up with the imports. */
     apifySettings: () => state.apifySettings || null,
     async setApifySettings(entry) {

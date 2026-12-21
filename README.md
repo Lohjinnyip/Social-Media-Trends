@@ -91,6 +91,7 @@ How it works:
 - **Daily reminder.** A bar under the status strip lists the TikTok pulls not done today (Malaysia time): TikTok One topics, Creative Center hashtags, and the Commercial Music Library when it was saved for a region other than Malaysia or is over a week old. It also lists watched items that are new, moved 3+ places or dropped out. ✕ hides it until the next day.
 - **History of an item.** Click a hashtag or topic chip (or 📈 beside a music-library song) for its place day by day over the last 4 weeks: one line per list and tag it was on, place 1 at the top, a gap on days it wasn't on the list, dashes across days the list wasn't pulled. *Show as a table* lists the same. Ctrl+click a chip still opens TikTok. History comes from the monthly archive, so it needs `GITHUB_TOKEN`, and a day counts only if that list was pulled that day.
 - **This week.** A panel under the videos compares each list's (and tag's) first and last pull of the last 7 days: biggest climbers and fallers (2+ places, counted among the items on both pulls), most consistent (on the most pulls, then best average place), new arrivals and dropped out. Pick the list (topics, hashtags, music library) and a category. It needs the same list pulled on two different days.
+- **This week → Top posts.** The week's best TikTok, Instagram and Facebook posts, side by side: most viewed, or most likes + comments, and by default only posts published in the last 30 days (hashtag searches bring back old posts too). Each post appears once, with the biggest numbers it reached and what found it (the TikTok One category, or the Instagram/Facebook hashtag or account). **⬇ Excel** downloads every post of the week shown. TikTok's come from the TikTok One imports in the archive; Instagram's and Facebook's from a week of Apify pulls that the server keeps with the imports (in the gist backup, not the daily archive).
 - **Watchlist.** Pin a hashtag or topic with **☆ Watch** in its pop-up, or a sound with ☆ in its row. The *Watching* panel shows where each is now (place and movement per list, or "not in the current lists", or "dropped out of …"). Pins are saved with the imports, so the backup keeps them; up to 200.
 - **Downloads.** **⬇ Excel** in *Sounds & music* and *Trending hashtags* saves what the panel shows with its current filters, every row (not just the top part), as an .xlsx file (opens in Excel or Google Sheets) with a fixed header row, filter arrows, fitted columns, numbers as numbers and clickable links. Hashtags has a *List* column (trending hashtags, TikTok One topics, in trending videos) with category, place, views, posts, movement and when it was pulled.
 - Each list type keeps its latest import.
@@ -168,6 +169,10 @@ Estimated monthly cost with the default result counts, worst case:
 
 **⚙ Apify settings in the dashboard:** the **⚙ Apify** button changes the Instagram and Facebook hashtags, accounts, pages and post counts, the pull days and time, and whether Apify pulls Instagram and Facebook, without touching `.env` or Render. The page shows the estimated price per pull and per month as you type, and this month's Apify spend. Saving needs `REFRESH_PASSWORD` (or being signed in), and view-only links don't see the button. Only what you changed is saved, with the imports, so it's in the gist backup and survives Render's restarts. Everything else still comes from the env, and **Reset to defaults** goes back to it. Changes apply to the next pull; switching a platform on pulls it straight away. Each post count is capped at 50 and each list at 10. TikTok isn't in the panel (through Apify it costs about $0.50 a day, and the bookmark brings its data free); whether Apify pulls TikTok stays with `APIFY_SOURCES`. `APIFY_TOKEN` stays in the env and is never shown or stored by the dashboard.
 
+Under each platform, **How each did · last 7 days** lists every hashtag and account: pulls, different posts it brought, how many were published this week, and its best post. It flags the ones that came back empty (with Apify's reason, e.g. a private or misspelt account) and those that only bring old posts, so you can see which to swap.
+
+**Spending warning:** signed in as the owner, a banner shows once Apify's spend this month passes 80% of your Apify monthly limit (e.g. $4 of $5), and turns red at the limit, when Apify stops and Instagram and Facebook stop updating. It says when Apify's month starts again (Apify counts from your sign-up day, not the 1st). ✕ hides it until it gets worse or the month starts again. View-only links never see it.
+
 News is free and refreshes every **3 min** (`NEWS_REFRESH_MINUTES`).
 
 ## Jobs
@@ -218,6 +223,7 @@ server/
   auth.js             Sign-in for the whole site (LOGIN_USERNAME + REFRESH_PASSWORD, signed cookie)
   config.js           Reads .env
   apifySettings.js    The ⚙ Apify panel's settings: saved changes on top of .env, and the price estimate
+  postLog.js          A week of Instagram and Facebook posts: Top posts, and how each hashtag and account did
   providers/
     apify.js          Starts an Apify actor and waits for its dataset
     tiktok.js         Trending videos + Creative Center trends
@@ -239,9 +245,10 @@ public/               Dashboard (vanilla JS, no build step)
 - `GET /api/stream?v=2`: Server-Sent Events. Emits a small `changed` notice whenever anything changes; the page then downloads `/api/state`, and a tab in the background waits until it is looked at again. Without `?v=2` (pages opened before this change) it emits the whole `state` instead.
 - `POST /api/refresh/:source`: `news`, `searchTrends`, `youtube`, `tiktok`, `instagram`, `facebook`, `tiktokTrends` or `all`. Send `{"password": "..."}` as JSON when `REFRESH_PASSWORD` is set. On a public host (Render, or `NODE_ENV=production`) this is off until it is set.
 - `POST /api/login` `{"username", "password"}`, `POST /api/logout`, `GET /api/session`: sign-in. Every other path needs a session when sign-in is on, except `/login.html`, `/import.html` and `/healthz`; changes (`POST`) also accept `{"password"}` as before.
-- `GET /api/apify-settings`: the ⚙ Apify panel's values, the env's values, what was changed, limits, estimate and this month's Apify spend. `POST /api/apify-settings/estimate` `{"values"}` prices values without saving; `POST /api/apify-settings` `{"values"}` or `{"reset": true}` saves (needs the password). Owner only.
+- `GET /api/apify-settings`: the ⚙ Apify panel's values, the env's values, what was changed, limits, estimate, this month's Apify spend and how each hashtag and account did. `POST /api/apify-settings/estimate` `{"values"}` prices values without saving; `POST /api/apify-settings` `{"values"}` or `{"reset": true}` saves (needs the password). Owner only.
 - `GET /api/history?kind=tag|sound&key=`: one item's place per day over the last 4 weeks. `kind=sound` takes the song's id key (`id:…`).
-- `GET /api/weekly`: the week's summary per list and tag.
+- `GET /api/apify-usage`: this month's Apify spend `{ used, limit, resetsAt }`, for the warning banner. Owner only.
+- `GET /api/weekly`: the week's summary per list and tag, and `posts`: the week's top TikTok, Instagram and Facebook posts.
 - `POST /api/watch` `{"kind": "tag"|"sound", "key", "label", "hist", "on"}`: pin or unpin.
 - `GET /api/shares`, `POST /api/shares` `{"name"}`, `POST /api/shares/off` `{"id"}`: view-only share links (owner only). `GET /s/<link>` opens one.
 - `POST /api/import/tiktok/remembered`: the TikTok One categories pulled before, newest pull of each, for *pull all*.

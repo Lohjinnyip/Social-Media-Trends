@@ -1147,7 +1147,7 @@ function renderApify() {
   const d = apify.defaults;
   const u = apify.usage;
   const usage = u?.used != null
-    ? `<p class="ap-usage${u.limit && u.used >= u.limit * 0.8 ? ' warn' : ''}">Apify this month: <b>${money(u.used)}</b>${u.limit ? ` of your <b>${money(u.limit)}</b> monthly limit` : ''}. Apify stops runs at that limit, whatever is set here.</p>`
+    ? `<p class="ap-usage${u.limit && u.used >= u.limit * SPEND_WARN ? ' warn' : ''}">Apify this month: <b>${money(u.used)}</b>${u.limit ? ` of your <b>${money(u.limit)}</b> monthly limit` : ''}${u.resetsAt ? ` (starts again ${resetTime(u.resetsAt)})` : ''}. Apify stops runs at that limit, whatever is set here.</p>`
     : '';
   const whenEdited = apSame(v.days, d.days) && apSame(v.time, d.time) ? '' : AP_EDITED;
   $('#apifyForm').innerHTML = `${usage}
@@ -1162,6 +1162,7 @@ function renderApify() {
     <fieldset class="ap-sec${v.sources.includes(p.key) ? '' : ' off'}" data-ap="${p.key}">
       <div class="ap-head"><label><input type="checkbox" name="sources" value="${p.key}"${v.sources.includes(p.key) ? ' checked' : ''}> ${p.name}${v.sources.includes(p.key) === d.sources.includes(p.key) ? '' : AP_EDITED}</label><span class="ap-cost" data-cost="${p.key}"></span></div>
       <div class="ap-body">${p.fields.map(apField).join('')}</div>
+      ${apReport(p.key)}
     </fieldset>`).join('')}
     <div class="ap-foot">
       <div class="ap-total" id="apTotal"></div>
@@ -1171,6 +1172,27 @@ function renderApify() {
       </div>
     </div>`;
   showEstimate(apify.estimate);
+}
+
+/** How each hashtag and account did over the last 7 days (from the server's week of posts). */
+function apReport(platform) {
+  const rows = apify.report?.[platform] || [];
+  const ran = rows.some((r) => r.pulls);
+  const best = (r) => (!r.best ? '–' : r.best.views ? `${fmt(r.best.views)} views` : `${fmt(r.best.likes)} ♥`);
+  const note = (r) => {
+    if (!r.listed) return '<span class="muted">Not in the settings now</span>';
+    if (r.error && !r.lastPosts) return `<span class="ap-bad" title="${esc(r.error)}">⚠ Nothing came back last pull: ${esc(r.error.length > 70 ? r.error.slice(0, 70) + '…' : r.error)}</span>`;
+    if (!r.pulls) return '<span class="muted">No pull yet</span>';
+    if (!r.posts) return '<span class="ap-bad">⚠ No posts this week</span>';
+    if (r.unique && !r.fresh && !r.undated) return '<span class="ap-meh">Only older posts</span>';
+    return '';
+  };
+  const body = rows.map((r) => `<tr class="${r.listed ? '' : 'gone'}"><td>${esc(r.key)}</td><td>${r.pulls}</td><td>${r.unique}</td><td>${r.fresh}${r.undated ? `<small class="muted"> +${r.undated} undated</small>` : ''}</td>`
+    + `<td>${r.best?.url ? `<a href="${esc(r.best.url)}" target="_blank" rel="noopener" title="${esc(r.best.author || '')}">${best(r)}</a>` : best(r)}</td><td>${note(r)}</td></tr>`).join('');
+  return `<details class="ap-report"${ran ? ' open' : ''}><summary>How each did · last 7 days</summary>
+    ${ran ? `<div class="ap-table"><table><thead><tr><th>Hashtag or account</th><th title="Pulls in the last 7 days">Pulls</th><th title="Different posts it brought">Posts</th><th title="Posts published in the last 7 days. Hashtag searches often bring back posts that are months old.">Posted this week</th><th>Best post</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`
+    : '<p class="muted">Counted from the next pull on: each pull now notes which hashtag or account found each post.</p>'}
+  </details>`;
 }
 
 function apValues() {
@@ -1247,6 +1269,42 @@ $('#apifyBtn').addEventListener('click', async () => {
   $('#apifyDialog').showModal();
 });
 $('#apifyClose').addEventListener('click', () => $('#apifyDialog').close());
+
+// ── Apify spending warning: a banner once this month's spend passes 80% of the Apify limit, again at 100% ──
+// Owner only (the server refuses view-only links). Checked on load and every half hour; ✕ hides it until it gets
+// worse or Apify's month starts again.
+const SPEND_WARN = 0.8;
+let spend = null;
+const resetTime = (iso) => new Date(Date.parse(iso) + 1).toLocaleString('en-GB', { timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
+async function checkSpend() {
+  const r = await fetch('/api/apify-usage', { cache: 'no-store' }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+  spend = r?.usage || null;
+  renderSpend();
+}
+function renderSpend() {
+  const el = $('#spendWarn');
+  const u = spend;
+  const level = !u?.limit || u.used == null ? 0 : u.used >= u.limit ? 2 : u.used >= u.limit * SPEND_WARN ? 1 : 0;
+  const key = `${u?.resetsAt || ''}|${level}`;
+  let hidden = false;
+  try { hidden = localStorage.getItem('pulse-spend-hide') === key; } catch {}
+  el.hidden = !level || hidden;
+  if (el.hidden) return;
+  const again = u.resetsAt ? ` It starts again ${resetTime(u.resetsAt)}.` : '';
+  el.classList.toggle('over', level === 2);
+  el.innerHTML = `<div class="rrow"><b>${level === 2 ? '⛔ Apify limit reached' : '⚠ Apify spending'}</b><span class="ri">${level === 2
+    ? `Apify has used all <b>${money(u.limit)}</b> of this month's limit, so Instagram and Facebook won't update.${again}`
+    : `Apify has used <b>${money(u.used)}</b> of your <b>${money(u.limit)}</b> for this month. At ${money(u.limit)} it stops, and Instagram and Facebook stop updating.${again}`}</span>`
+    + `<button type="button" class="ri rlink" data-open-apify>⚙ Apify settings</button></div>`
+    + `<button type="button" class="x" data-spend-hide="${esc(key)}" title="Hide until it gets worse or Apify's month starts again" aria-label="Hide">✕</button>`;
+}
+document.addEventListener('click', (e) => {
+  const hide = e.target.closest('[data-spend-hide]');
+  if (hide) { try { localStorage.setItem('pulse-spend-hide', hide.dataset.spendHide); } catch {} return renderSpend(); }
+  if (e.target.closest('[data-open-apify]')) $('#apifyBtn').click();
+});
+checkSpend();
+setInterval(checkSpend, 30 * 60_000);
 
 // ── View-only share links: made, copied and turned off here; whoever opens one can look but not change ──
 const fmtDate = (iso) => new Date(iso).toLocaleDateString('en-GB', { timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'short', year: 'numeric' });
@@ -1562,7 +1620,7 @@ let weeklyFor = '';
 let weeklyLoading = false;
 async function loadWeekly() {
   // Again after each import (or tag change), and on a new day.
-  const key = `${myDayOf()}|${Object.values(state.trends?.imports || {}).map((m) => `${m.importedAt}:${(m.tags || []).map((t) => t.tag + t.at).join()}`).join('|')}`;
+  const key = `${myDayOf()}|${Object.values(state.trends?.imports || {}).map((m) => `${m.importedAt}:${(m.tags || []).map((t) => t.tag + t.at).join()}`).join('|')}|${state.sources?.instagram?.updatedAt}|${state.sources?.facebook?.updatedAt}`;
   if (key === weeklyFor || weeklyLoading) return renderWeekly();
   weeklyLoading = true;
   // The server works it out a moment after an import.
@@ -1573,15 +1631,16 @@ async function loadWeekly() {
   else if (!weekly) weekly = { error: r?.error || 'Could not load the week.' };
   renderWeekly();
 }
-const WEEK_TYPES = [['topics', 'Topics'], ['hashtags', 'Hashtags'], ['songs', 'Music library']];
+const WEEK_TYPES = [['posts', 'Top posts'], ['topics', 'Topics'], ['hashtags', 'Hashtags'], ['songs', 'Music library']];
 function renderWeekly() {
   const el = $('#week');
   if (!weekly) return (el.innerHTML = '<p class="muted">Loading the week…</p>');
   if (weekly.error) return (el.innerHTML = `<p class="muted">${esc(weekly.error)}</p>`);
-  const has = (t) => weekly.lists?.[t]?.length;
+  const has = (t) => (t === 'posts' ? POST_PLATS.some((p) => weekly.posts?.[p]?.length) : weekly.lists?.[t]?.length);
   if (!has(ui.weekType)) ui.weekType = WEEK_TYPES.find(([t]) => has(t))?.[0] || 'topics';
   $('#weekType').innerHTML = WEEK_TYPES.map(([t, label]) => `<button type="button" data-v="${t}" class="${ui.weekType === t ? 'on' : ''}${has(t) ? '' : ' none'}">${label}</button>`).join('');
   $('#weekRange').textContent = `· ${fmtDay(weekly.from + 'T12:00:00+08:00')} – ${fmtDay(weekly.to + 'T12:00:00+08:00')}`;
+  if (ui.weekType === 'posts') return renderTopPosts(el);
   const tags = weekly.lists?.[ui.weekType] || [];
   const sel = $('#weekTag');
   sel.hidden = tags.length < 2;
@@ -1612,7 +1671,78 @@ function renderWeekly() {
     <div class="wgrid">${boxes.map(([title, list, val]) => `<div class="wbox"><h3>${title}</h3>${list.length ? `<ol>${list.map((x) => `<li><button type="button" class="wname" data-item="${kind}" data-key="${esc(kind === 'tag' ? x.label : x.key)}" data-label="${esc(x.label)}">${esc(kind === 'tag' ? '#' + x.label : x.label)}</button>${all && x.tag ? `<small class="muted">${esc(x.tag)}</small>` : ''}<span class="wval">${val(x)}</span></li>`).join('')}</ol>` : '<p class="muted">None.</p>'}</div>`).join('')}</div>`;
 }
 $('#weekType').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) { ui.weekType = b.dataset.v; ui.weekTag = ''; saveUi(); renderWeekly(); } });
-$('#weekTag').addEventListener('change', (e) => { ui.weekTag = e.target.value; saveUi(); renderWeekly(); });
+$('#weekTag').addEventListener('change', (e) => {
+  if (ui.weekType === 'posts') ui.weekPostPlat = e.target.value;
+  else ui.weekTag = e.target.value;
+  saveUi();
+  renderWeekly();
+});
+
+// ── This week → Top posts: the week's best TikTok, Instagram and Facebook posts, with an Excel download ──
+// TikTok's come from the TikTok One imports (the archive), Instagram's and Facebook's from the Apify pulls
+// (the server keeps a week of them). Each post once, with the biggest numbers it had.
+const POST_PLATS = ['tiktok', 'instagram', 'facebook'];
+const postReach = (p) => (p.likes || 0) + (p.comments || 0);
+const postSource = (p) => (p.platform === 'tiktok' ? (p.source ? `TikTok One · ${p.source}` : 'TikTok One') : p.source ? `via ${p.source}` : '');
+/** The week's posts with the filters chosen, best first. `plat` is one platform, or 'all'. */
+function weekPosts(plat) {
+  const month = Date.now() - 30 * 864e5;
+  const by = ui.weekPostSort === 'reach' ? postReach : (p) => p.views || 0;
+  return POST_PLATS.filter((p) => plat === 'all' || p === plat).flatMap((p) => weekly.posts?.[p] || [])
+    // A hashtag search brings back old posts too; the date is unknown for some (kept).
+    .filter((p) => ui.weekPostRecent === false || !p.postedAt || Date.parse(p.postedAt) >= month)
+    .sort((a, b) => by(b) - by(a) || postReach(b) - postReach(a));
+}
+function renderTopPosts(el) {
+  const sel = $('#weekTag');
+  const plat = POST_PLATS.includes(ui.weekPostPlat) ? ui.weekPostPlat : 'all';
+  sel.hidden = false;
+  sel.innerHTML = `<option value="all">All platforms</option>${POST_PLATS.map((p) => `<option value="${p}">${PLATFORM_NAMES[p]}</option>`).join('')}`;
+  sel.value = plat;
+  const reach = ui.weekPostSort === 'reach';
+  const val = (p) => (reach ? `${fmt(p.likes)} ♥ · ${fmt(p.comments)} 💬` : p.views ? `${fmt(p.views)} views` : `${fmt(p.likes)} ♥`);
+  const row = (p) => {
+    const when = p.postedAt ? `posted ${fmtDay(p.postedAt)}` : '';
+    const title = [p.caption, `${fmt(p.views)} views · ${fmt(p.likes)} likes · ${fmt(p.comments)} comments`, postSource(p), when].filter(Boolean).join('\n');
+    return `<li><a class="wname" href="${esc(p.url || '#')}" target="_blank" rel="noopener" title="${esc(title)}">${esc(p.caption || p.author || 'Post')}</a>`
+      + `<small class="muted">${esc([p.author, postSource(p), when].filter(Boolean).join(' · '))}</small><span class="wval">${val(p)}</span></li>`;
+  };
+  const shown = plat === 'all' ? POST_PLATS : [plat];
+  const per = plat === 'all' ? 10 : 30;
+  // When the week's log of Instagram and Facebook posts started, if that's within the week.
+  const firstLogged = ['instagram', 'facebook'].flatMap((p) => weekly.posts?.[p] || []).map((p) => p.first).filter(Boolean).sort()[0];
+  const partial = firstLogged && myDayOf(firstLogged) > weekly.from ? ` Instagram and Facebook are kept from ${fmtDay(firstLogged)} on.` : '';
+  el.innerHTML = `<div class="wpost-bar">
+      <div class="seg small" id="weekPostSort"><button type="button" data-v="views" class="${reach ? '' : 'on'}">Most viewed</button><button type="button" data-v="reach" class="${reach ? 'on' : ''}">Most likes + comments</button></div>
+      <label class="wpost-recent"><input type="checkbox" id="weekPostRecent"${ui.weekPostRecent === false ? '' : ' checked'}> Posted in the last 30 days</label>
+      <button type="button" class="btn sm" id="weekPostsXlsx" title="Download every post of the week shown here (all, not just the top) as an Excel file">⬇ Excel</button>
+    </div>
+    <p class="muted wnote">Posts seen in this week's pulls, each once with its biggest numbers. TikTok: TikTok One imports. Instagram and Facebook: the Apify pulls.${partial} Click a post to open it.</p>
+    <div class="wgrid wposts">${shown.map((p) => {
+      const list = weekPosts(p).slice(0, per);
+      return `<div class="wbox"><h3>${PLATFORM_NAMES[p]}</h3>${list.length ? `<ol>${list.map(row).join('')}</ol>` : '<p class="muted">No posts this week yet.</p>'}</div>`;
+    }).join('')}</div>`;
+}
+$('#week').addEventListener('click', (e) => {
+  const b = e.target.closest('#weekPostSort [data-v]');
+  if (b) { ui.weekPostSort = b.dataset.v; saveUi(); renderWeekly(); return; }
+  if (e.target.id === 'weekPostsXlsx') {
+    const plat = POST_PLATS.includes(ui.weekPostPlat) ? ui.weekPostPlat : 'all';
+    const rows = [['Platform', 'Place', 'Post', 'Account', 'Views', 'Likes', 'Comments', 'Found by', 'Posted (MYT)', 'First seen (MYT)', 'Last seen (MYT)', 'Times seen', 'Link']];
+    for (const p of POST_PLATS.filter((x) => plat === 'all' || x === plat)) {
+      weekPosts(p).forEach((x, i) => rows.push([PLATFORM_NAMES[p], i + 1, x.caption || '', x.author || '', x.views || 0, x.likes || 0, x.comments || 0,
+        postSource(x).replace(/^via /, ''), myTime(x.postedAt), myTime(x.first), myTime(x.last), x.seen || 1, x.url || '']));
+    }
+    if (rows.length < 2) return toast('No posts this week with these filters.');
+    downloadXlsx('top-posts-week', rows);
+  }
+});
+$('#week').addEventListener('change', (e) => {
+  if (e.target.id !== 'weekPostRecent') return;
+  ui.weekPostRecent = e.target.checked;
+  saveUi();
+  renderWeekly();
+});
 
 // ── Downloads: the lists as Excel files for reports (whatever the filters show, every row, not just the top) ──
 // A real .xlsx, built here: a zip (stored, not compressed) of the few XML parts Excel needs.

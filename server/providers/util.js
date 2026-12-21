@@ -55,3 +55,24 @@ export function dedupe(items, key = (i) => i.id) {
   }
   return [...seen.values()];
 }
+
+// ── Where each paid post came from (for ⚙ Apify's "how each one did" and the week's top posts) ──
+/** A hashtag as the dashboard names it: '#tag'. */
+export const tagKey = (t) => `#${String(t).trim().replace(/^#/, '').toLowerCase()}`;
+/** An account or page, from a username or a profile link: '@name' (Facebook: '@profile.php?id=123' too). */
+export const accountKey = (a) => `@${String(a).trim()
+  .replace(/^https?:\/\/(?:www\.|m\.|web\.)?(?:instagram|facebook)\.com\//i, '')
+  .replace(/^@/, '').replace(/[/#]+$/, '').toLowerCase()}`;
+
+/**
+ * One pull's count of posts per hashtag and account asked for: { '#tag' | '@name': { posts, error? } }.
+ * Every source asked for is listed, so one that returned nothing shows as 0.
+ */
+export function createTally(keys) {
+  const t = Object.fromEntries(keys.map((k) => [k, { posts: 0 }]));
+  return {
+    tally: t,
+    post: (via) => { if (via) (t[via] ||= { posts: 0 }).posts++; },
+    error: (via, msg) => { if (via) (t[via] ||= { posts: 0 }).error ||= String(msg).slice(0, 200); },
+  };
+}

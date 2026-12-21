@@ -10,6 +10,9 @@ import { itemKey, MOVE_TYPES } from './trendMoves.js';
 export const HISTORY_DAYS = 28;
 export const WEEK_DAYS = 7;
 const TOP = 15;
+// TikTok videos kept per day for the week's top posts, and how many of the week's go to the dashboard.
+const DAY_VIDEOS = 60;
+const WEEK_VIDEOS = 80;
 // The archive's list of days is read again at most this often (a new day appears after midnight).
 const LIST_TTL_MS = 5 * 60_000;
 
@@ -40,6 +43,14 @@ export function digest(state, day) {
       g.items.push([k, label(type, it), it.views || it.posts || 0]);
     }
     if (Object.keys(tags).length) out[type] = tags;
+  }
+  // The day's most-viewed imported TikTok videos, for the week's top posts:
+  // [id, url, caption, author, views, likes, comments, tag, pulledAt].
+  const vids = (st.videos?.items || []).filter((v) => v?.id && myDay(v.pulledAt || st.videos.importedAt || '') === day)
+    .sort((a, b) => (b.stats?.views || 0) - (a.stats?.views || 0)).slice(0, DAY_VIDEOS);
+  if (vids.length) {
+    out.videos = vids.map((v) => [v.id, v.url || null, String(v.caption || '').replace(/\s+/g, ' ').trim().slice(0, 160),
+      v.author?.handle || v.author?.name || '', v.stats?.views || 0, v.stats?.likes || 0, v.stats?.comments || 0, v.tag || '', v.pulledAt || st.videos.importedAt]);
   }
   return out;
 }
@@ -162,7 +173,22 @@ export function createHistory(backup, getState) {
       }
       lists[type] = [...byTag].map(([tag, pulls]) => summarize(tag, pulls)).sort((a, b) => b.pulls - a.pulls || a.tag.localeCompare(b.tag));
     }
-    const value = { from: shiftDay(today(), -(WEEK_DAYS - 1)), to: today(), archive: !!backup, daysRead: days.length, lists };
+    // TikTok's top posts: each video once, with its biggest numbers and the days it was on the lists.
+    const vids = new Map();
+    for (const { day, lists: l } of days) {
+      for (const [id, url, caption, author, views, likes, comments, tag, at] of l.videos || []) {
+        const v = vids.get(id) || { platform: 'tiktok', id, url, caption, author, handle: author, views: 0, likes: 0, comments: 0, source: tag, first: at, last: at, seen: 0, video: true };
+        Object.assign(v, { views: Math.max(v.views, views), likes: Math.max(v.likes, likes), comments: Math.max(v.comments, comments) });
+        if (at < v.first) v.first = at;
+        if (at > v.last) { v.last = at; v.source = tag || v.source; }
+        v.seen++;
+        vids.set(id, v);
+      }
+    }
+    const byViews = [...vids.values()].sort((a, b) => b.views - a.views).slice(0, WEEK_VIDEOS);
+    const byReach = [...vids.values()].sort((a, b) => b.likes + b.comments - (a.likes + a.comments)).slice(0, WEEK_VIDEOS);
+    const tiktok = [...new Map([...byViews, ...byReach].map((v) => [v.id, v])).values()];
+    const value = { from: shiftDay(today(), -(WEEK_DAYS - 1)), to: today(), archive: !!backup, daysRead: days.length, lists, posts: { tiktok } };
     weeklyCache = { key, at: Date.now(), value };
     return value;
   }
