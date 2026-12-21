@@ -4,6 +4,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { toNum } from './util.js';
+import { lastLogged } from '../dayLog.js';
 
 // topics: TikTok One's User insight list. Kept apart from hashtags so importing one page doesn't replace the other.
 export const IMPORT_TYPES = ['hashtags', 'topics', 'songs', 'creators', 'videos'];
@@ -464,9 +465,9 @@ export function createImportStore(file, backup = null) {
     }
     return false;
   };
-  // The latest change: an import, a paid source's result or the Apify settings (all are in the backup).
+  // The latest change: an import, a paid source's result, the Apify settings or the day's videos (all are in the backup).
   const newest = (st) => Math.max(0, ...IMPORT_TYPES.map((t) => Date.parse(st?.[t]?.importedAt) || 0),
-    ...Object.values(st?.paid || {}).map((p) => Date.parse(p?.updatedAt) || 0), Date.parse(st?.apifySettings?.savedAt) || 0);
+    ...Object.values(st?.paid || {}).map((p) => Date.parse(p?.updatedAt) || 0), Date.parse(st?.apifySettings?.savedAt) || 0, lastLogged(st));
   /** Changes one pull's tag (null for none), without saving. A tagged pull replaces that tag's older pull. */
   function retagPull(type, at, tag) {
     const st = state[type];
@@ -683,6 +684,13 @@ export function createImportStore(file, backup = null) {
     postLog: () => state.postLog || {},
     /** Fills the week of posts from saved results (no save: the next pull saves it). */
     seedPostLog(log) { state.postLog = log(state.postLog); },
+    /** Each day's Instagram, Facebook and YouTube videos (see dayLog.js). */
+    platformDays: () => state.platformDays || {},
+    /** save: false keeps the change here until the next save (each save is a ~2 MB upload to GitHub). */
+    async setPlatformDays(days, save) {
+      state.platformDays = days;
+      if (save) await persist();
+    },
     /** The ⚙ Apify settings changed in the dashboard: { values, savedAt } (see apifySettings.js). Backed up with the imports. */
     apifySettings: () => state.apifySettings || null,
     async setApifySettings(entry) {

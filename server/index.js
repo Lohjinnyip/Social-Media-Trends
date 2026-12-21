@@ -25,6 +25,7 @@ import { scoreVideo } from './providers/util.js';
 import { createTrendMoves, MOVE_TYPES, itemKey } from './trendMoves.js';
 import { createHistory } from './history.js';
 import { addPull, topPosts, sourceReport, currentSources } from './postLog.js';
+import { addToDay, dayRecord, DAY_PLATFORMS } from './dayLog.js';
 import { createAuth } from './auth.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -94,6 +95,19 @@ function saveCache() {
 // The paid sources whose posts are kept for the week (postLog.js).
 const LOGGED = ['instagram', 'facebook'];
 
+// Each day's Instagram, Facebook and YouTube videos, for the 📦 Backup page and the monthly archive (dayLog.js).
+// YouTube is read every 30 minutes and each save uploads the whole backup (about 2 MB, two of GitHub's 100 gist
+// updates an hour): a pull is saved when it brought videos not yet seen that day, else at most every 3 hours.
+const DAY_SAVE_MS = 3 * 3600_000;
+let daySavedAt = 0;
+function logDay(name, payload, at, save = true) {
+  const lists = { videos: payload?.videos || [], music: name === 'youtube' ? payload?.music : undefined };
+  const { days, added } = addToDay(imports.platformDays(), name, myDay(at), lists, at);
+  const now = save && (added > 0 || Date.now() - daySavedAt > DAY_SAVE_MS);
+  if (now) daySavedAt = Date.now();
+  imports.setPlatformDays(days, now).catch((e) => console.error(`[${name}] could not keep the day's videos:`, e.message));
+}
+
 async function refresh(name) {
   const src = SOURCES[name];
   const d = data[name];
@@ -110,6 +124,7 @@ async function refresh(name) {
     d.error = result?.partialErrors?.length ? `Some feeds failed: ${result.partialErrors.join(' | ')}` : null;
     console.log(`[${name}] refreshed in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
     saveCache();
+    if (DAY_PLATFORMS.includes(name)) logDay(name, d.payload, d.updatedAt);
     // Paid results also go into the backup, so a restart on a wiped disk doesn't pay for them again.
     // Instagram's and Facebook's posts also go into the week's log (top posts, how each hashtag and account did).
     const log = LOGGED.includes(name) ? (l) => addPull(l, name, d.payload, d.updatedAt) : null;
@@ -620,7 +635,13 @@ app.get('/api/import/backup', async (req, res) => {
       return [t, { items, importedAt, region, period, pageUrl, pulls: pulls || [] }];
     }));
   };
-  const local = { source: 'local', status: imports.backupStatus(), days: [], lists: lists(imports.get()) };
+  // A day's Instagram, Facebook and YouTube videos: this server's own record has today's and yesterday's with their
+  // newest numbers (saved to GitHub only every few hours); older days come from the saved copy.
+  const platformsFor = (st, day) => {
+    const mine = dayRecord(imports.get(), day, myDay);
+    return Object.keys(mine).length ? mine : dayRecord(st, day, myDay);
+  };
+  const local = { source: 'local', status: imports.backupStatus(), days: [], lists: lists(imports.get()), platforms: platformsFor({}, myDay(new Date().toISOString())) };
   if (!backup) return res.json(local);
   try {
     if (!backupView || Date.now() - backupView.at > 30_000) {
@@ -641,9 +662,10 @@ app.get('/api/import/backup', async (req, res) => {
     const want = /^\d{4}-\d{2}-\d{2}$/.test(req.query.day || '') ? days.find((d) => d.day === req.query.day) : null;
     if (want && want !== days[0]) {
       const saved = want.version ? { state: await backup.revision(want.version), savedAt: want.savedAt } : await backup.readArchived(want.raw);
-      return res.json({ ...out, day: want.day, savedAt: saved.savedAt, lists: lists(saved.state) });
+      return res.json({ ...out, day: want.day, savedAt: saved.savedAt, lists: lists(saved.state), platforms: platformsFor(saved.state, want.day) });
     }
-    res.json({ ...out, day: days[0]?.day || null, savedAt: info.savedAt, lists: lists(info.state) });
+    const day = days[0]?.day || null;
+    res.json({ ...out, day, savedAt: info.savedAt, lists: lists(info.state), platforms: day ? platformsFor(info.state, day) : {} });
   } catch (e) {
     res.json({ ...local, error: `Could not read the backup: ${e.message}` });
   }
@@ -925,6 +947,11 @@ for (const [name, saved] of Object.entries(imports.paid())) {
 for (const name of LOGGED) {
   const d = data[name];
   if (d.updatedAt && d.payload) imports.seedPostLog((l) => addPull(l, name, d.payload, d.updatedAt));
+}
+// Today's pulls from before a restart (from this machine's cache or the backup), unsaved: the next pull saves them.
+for (const name of DAY_PLATFORMS) {
+  const d = data[name];
+  if (d.updatedAt && d.payload && myDay(d.updatedAt) === myDay(new Date().toISOString())) logDay(name, d.payload, d.updatedAt, false);
 }
 // In the background: reading earlier days from GitHub shouldn't hold up startup.
 moves.run().then(() => history.weekly()).catch((e) => console.error('[history] could not read the archive:', e.message));

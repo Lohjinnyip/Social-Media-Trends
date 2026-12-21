@@ -15,9 +15,13 @@
     .note { color: var(--muted); margin: 6px 0 0; }
     .ok-title { color: var(--ok); }
     .err-title { color: var(--err); }
-    .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; background: none; border: 0; padding: 0; }
+    .tabs[hidden] { display: none; }
     .tabs button { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; cursor: pointer; font: inherit; }
     .tabs button.on { border-color: var(--accent, #ff3b5c); color: var(--accent, #ff3b5c); font-weight: 600; }
+    .plats { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+    .plats button { font-weight: 600; }
+    .tabs button.dim:not(.on) { opacity: .5; }
     .pulls { margin-top: 10px; align-items: center; }
     .pulls button { padding: 4px 10px; font-size: 13px; }
     .sub { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
@@ -40,7 +44,7 @@
 <body>
   <main>
     <div class="top">
-      <h1>📦 Saved TikTok imports</h1>
+      <h1>📦 Backup</h1>
       <div class="row">
         <label class="pick" id="pickWrap" hidden>Pulled on
           <select id="day"></select>
@@ -54,6 +58,7 @@
       <p class="note" id="msg"></p>
     </div>
     <div class="panel" id="listsPanel" hidden>
+      <div class="tabs plats" id="plats"></div>
       <div class="tabs" id="tabs"></div>
       <div class="tabs pulls" id="pulls" hidden></div>
       <p class="sub" id="meta"></p>
