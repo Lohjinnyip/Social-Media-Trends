@@ -47,7 +47,7 @@ function until(iso) {
 
 // ── State ────────────────────────────────────────────────────────────
 let state = null;
-const ui = { platform: 'all', sort: 'score', ttTag: '', soundKind: 'all', soundPlatform: 'all', tagPlatform: 'all', tagMove: 'all', lang: 'all', tab: 'social', newsView: 'latest', newsOutlet: 'all' };
+const ui = { platform: 'all', sort: 'score', ttTag: '', soundKind: 'all', soundPlatform: 'all', tagPlatform: 'all', tagMove: 'all', lang: 'all', tab: 'social', newsView: 'latest', newsOutlet: 'all', watchPlatform: 'all' };
 const seenNews = new Set();
 let firstNewsLoad = true;
 const freshNews = new Set();
@@ -532,7 +532,7 @@ document.addEventListener('click', (e) => {
   render();
 });
 
-for (const [sel, key] of [['#soundPlatform', 'soundPlatform'], ['#tagPlatform', 'tagPlatform']]) {
+for (const [sel, key] of [['#soundPlatform', 'soundPlatform'], ['#tagPlatform', 'tagPlatform'], ['#watchPlatform', 'watchPlatform']]) {
   $(sel).addEventListener('click', (e) => {
     const b = e.target.closest('button[data-v]');
     if (!b) return;
@@ -1441,31 +1441,56 @@ function watchNotes() {
   return notes.slice(0, 12);
 }
 
+/** The saved video a hashtag or sound was followed for, by its key. */
+const savedVideo = (key) => (state.watch || []).find((w) => w.kind === 'video' && w.key === key);
+const savedVideoName = (w) => w?.video?.author?.name || w?.video?.author?.handle || w?.label || 'a saved video';
+/** The platforms a pin belongs to, for the Watching tab's platform buttons. */
+function pinPlatforms(w) {
+  if (w.kind === 'video') return [w.video?.platform];
+  const out = new Set((w.via || []).map((k) => savedVideo(k)?.video?.platform).filter(Boolean));
+  if (w.kind === 'tag') {
+    for (const p of (state.hashtags || []).find((h) => h.name === w.key)?.platforms || []) out.add(p);
+    // TikTok's hashtag and topic lists.
+    if (!out.size || placesOf('hashtags', w.key).length || placesOf('topics', w.key).length) out.add('tiktok');
+  } else {
+    for (const p of (state.sounds || []).find((s) => s.key === w.key)?.platforms || []) out.add(p);
+    if (!out.size) out.add(String(w.key).startsWith('youtube:') ? 'youtube' : 'tiktok');
+  }
+  return [...out];
+}
 function renderWatch() {
   const all = state.watch || [];
-  const saved = all.filter((w) => w.kind === 'video' && w.video).reverse();
-  const list = all.filter((w) => w.kind !== 'video');
+  const p = ui.watchPlatform;
+  const onP = (w) => p === 'all' || pinPlatforms(w).includes(p);
+  platformSeg($('#watchPlatform'), 'watchPlatform', Object.fromEntries(['all', ...PLATFORMS].map((x) => [x, all.filter((w) => x === 'all' || pinPlatforms(w).includes(x)).length])), 'saved or followed');
+  const pName = p === 'all' ? '' : `${PLATFORM_NAMES[p]} `;
+  const savedAll = all.filter((w) => w.kind === 'video' && w.video);
+  const listAll = all.filter((w) => w.kind !== 'video');
+  const saved = savedAll.filter(onP).reverse();
+  const list = listAll.filter(onP);
   $('#watchCount').textContent = list.length ? `· ${list.length}` : '';
   $('#watchTabCount').textContent = all.length || '';
   // A view-only visitor sees the owner's pins, but not the how-to for pinning (nor the tab, while nothing is pinned).
   $('#watchTab').hidden = !all.length && role === 'viewer';
   if ($('#watchTab').hidden && ui.tab === 'watch') showTab('social');
   // Saved videos, newest saved first: the newest numbers while the video is still trending, else the saved copy.
-  $('#savedPanel').hidden = !saved.length && role === 'viewer';
+  $('#savedPanel').hidden = !savedAll.length && role === 'viewer';
   $('#savedCount').textContent = saved.length ? `· ${saved.length}` : '';
   $('#savedVideos').innerHTML = saved.length
     ? saved.map((w, i) => {
       const live = liveVideo(w.key);
       return videoCard(live || findVideo(w.key), i, { at: w.at, live: !!live });
     }).join('')
+    : savedAll.length ? `<p class="muted watch-empty">No saved ${pName}videos.</p>`
     : '<p class="muted watch-empty">No saved videos yet. Press <b>☆ Save</b> under any video in <i>Videos</i> (or in its pop-up) to keep it here. It stays until you remove it, even after it drops out of the trending lists.</p>';
-  $('#watchPanel').hidden = !list.length && role === 'viewer';
-  const how = `• <b>Video:</b> press <b>☆ Save</b> under it in <i>Videos</i> (it goes under Saved videos above).<br>
+  $('#watchPanel').hidden = !listAll.length && role === 'viewer';
+  const how = `• <b>Video:</b> press <b>☆ Save</b> under it in <i>Videos</i> (it goes under Saved videos above, and its hashtags and sound are followed here).<br>
       • <b>Hashtag or topic:</b> click its name in <i>Trends &amp; News → Trending hashtags</i> or <i>Videos → This week</i> (or 📈 next to a hashtag in a video), then <b>☆ Watch</b>.<br>
       • <b>Sound:</b> press <b>☆</b> in its row under <i>Trends &amp; News → Sounds &amp; music</i>.`;
-  $('#watchHow').hidden = !list.length || role === 'viewer';
+  $('#watchHow').hidden = !listAll.length || role === 'viewer';
   $('#watchHow').innerHTML = `To pin more:<br>${how}`;
   if (!list.length) {
+    if (listAll.length) return ($('#watchList').innerHTML = `<p class="muted watch-empty">No ${pName}hashtags, topics or sounds followed.</p>`);
     $('#watchList').innerHTML = `<p class="muted watch-empty">Nothing pinned yet. To follow something day by day:<br>${how}</p>`;
     return;
   }
@@ -1475,6 +1500,7 @@ function renderWatch() {
     return `<div class="wrow">
       <button type="button" class="wname" data-item="${w.kind}" data-key="${esc(w.key)}" title="History and details">${w.kind === 'sound' ? '♪ ' : ''}${esc(name)}</button>
       <div class="wstat">${lines.length ? lines.map((l) => `<span class="${l.dropped ? 'down' : l.move === 'new' || l.move > 0 ? 'up' : l.move < 0 ? 'down' : ''}">${esc(l.text)}</span>`).join('') : '<span class="muted">Not in the current lists</span>'}</div>
+      ${w.via?.length ? `<div class="wvia">From saved video${w.via.length === 1 ? '' : 's'}: ${esc(w.via.map((k) => savedVideoName(savedVideo(k))).join(', '))}</div>` : ''}
       <button type="button" class="x" data-unwatch="${w.kind}" data-key="${esc(w.key)}" title="Unpin" aria-label="Unpin ${esc(name)}">✕</button>
     </div>`;
   }).join('');
@@ -1482,7 +1508,7 @@ function renderWatch() {
 
 async function setWatch(item, on) {
   const isVideo = item.kind === 'video';
-  const r = await postWithPassword('/api/watch', { kind: item.kind, key: item.key, label: item.label, hist: item.hist, video: item.video, on }, isVideo ? (on ? 'Save' : 'Remove') : on ? 'Watch' : 'Unpin');
+  const r = await postWithPassword('/api/watch', { kind: item.kind, key: item.key, label: item.label, hist: item.hist, video: item.video, follow: item.follow, on }, isVideo ? (on ? 'Save' : 'Remove') : on ? 'Watch' : 'Unpin');
   if (r?.cancelled) return false;
   if (!r) return toast('Could not reach server'), false;
   if (r.error) return toast(r.error), false;
@@ -1491,6 +1517,15 @@ async function setWatch(item, on) {
   const old = (state.watch || []).find((w) => watchKey(w.kind, w.key) === watchKey(item.kind, item.key));
   const others = (state.watch || []).filter((w) => w !== old);
   state.watch = on ? [...others, { kind: item.kind, key: item.key, label: item.label, hist: item.hist, video: item.video, at: old?.at || new Date().toISOString() }] : others;
+  // A saved video's hashtags and sound, as the server does it (its live update follows).
+  if (isVideo && !on) state.watch = state.watch.flatMap((w) => (!w.via?.includes(item.key) ? [w] : w.via.length > 1 ? [{ ...w, via: w.via.filter((k) => k !== item.key) }] : []));
+  if (isVideo && on) {
+    for (const x of [...(item.follow?.tags || []).map((t) => ({ kind: 'tag', ...t })), ...(item.follow?.sound ? [{ kind: 'sound', ...item.follow.sound }] : [])]) {
+      const i = state.watch.findIndex((w) => w.kind === x.kind && w.key === x.key);
+      if (i < 0) state.watch.push({ ...x, via: [item.key] });
+      else if (state.watch[i].via && !state.watch[i].via.includes(item.key)) state.watch[i] = { ...state.watch[i], via: [...state.watch[i].via, item.key] };
+    }
+  }
   render();
   if ($('#itemDialog').open) showItemWatch();
   if ($('#vidDialog').open) showVidSave();
@@ -1519,7 +1554,31 @@ function videoItem(id) {
     thumbnailFallback: v.thumbnailFallback, videoUrl: v.videoUrl, stats: v.stats, postedAt: v.postedAt, isShort: v.isShort,
     isVideo: v.isVideo, hashtags: v.hashtags, sound: v.sound && { title: v.sound.title, author: v.sound.author, url: v.sound.url, original: v.sound.original },
   };
-  return { kind: 'video', key: id, label, video };
+  return { kind: 'video', key: id, label, video, follow: videoFollows(v) };
+}
+// Hashtags too common to follow (the same as the dashboard's hashtag list leaves out).
+const GENERIC_TAGS = new Set(['fyp', 'foryou', 'foryoupage', 'fypシ', 'viral', 'fy', 'xyzbca', 'trending', 'reels', 'tiktok']);
+/** What saving a video also follows: its hashtags and its sound (keyed as the dashboard's sound list keys them). */
+function videoFollows(v) {
+  const seen = new Set();
+  const tags = [];
+  for (const h of v.hashtags || []) {
+    const name = String(h).replace(/^#/, '');
+    const key = name.toLowerCase();
+    if (!key || GENERIC_TAGS.has(key) || /^f+y+p+[pシ゚ﾞ]*$/u.test(key) || seen.has(key)) continue;
+    seen.add(key);
+    tags.push({ key, label: `#${name}` });
+  }
+  let sound = null;
+  const s = v.sound;
+  if (s?.title && ['tiktok', 'instagram'].includes(v.platform)) {
+    const norm = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const key = s.original ? `${v.platform}:${s.id || norm(s.title)}` : `${norm(s.title)}|${norm(s.author)}`;
+    const found = (state.sounds || []).find((x) => x.key === key);
+    sound = { key, label: [s.title, s.author].filter(Boolean).join(' · '), hist: found?.histKey || undefined };
+  }
+  // The first five: YouTube videos can carry dozens of tags.
+  return { tags: tags.slice(0, 5), sound };
 }
 async function toggleSaveVideo(id, btn) {
   const it = videoItem(id);

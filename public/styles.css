@@ -447,6 +447,8 @@ dialog.item .vid-meta p { -webkit-line-clamp: 4; }
 .thumb:not(:has(img)) .fb-text { display: -webkit-box; }
 .thumb:has(.fb-text):not(:has(img)) .noimg { display: none; }
 #savedVideos .watch-empty { grid-column: 1 / -1; }
+.watch-bar { display: flex; }
+.wvia { grid-column: 1; font-size: 11.5px; color: var(--muted); font-style: italic; }
 
 /* View-only share links */
 dialog.share { margin: auto; width: min(640px, 94vw); padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--text); }

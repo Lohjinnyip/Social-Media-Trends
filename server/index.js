@@ -713,8 +713,17 @@ app.post('/api/watch', express.json({ limit: '24kb' }), requireRefreshPassword, 
   if (!kind || !key) return res.status(400).json({ error: 'Nothing to pin.' });
   if (kind === 'tag') key = key.toLowerCase().replace(/^#/, '');
   const old = imports.watch().find((w) => w.kind === kind && w.key === key);
-  const list = imports.watch().filter((w) => w !== old);
+  let list = imports.watch().filter((w) => w !== old);
   const on = req.body?.on !== false;
+  // Hashtags and the sound followed because of a saved video carry its key in "via"; removing the video
+  // unfollows those no other saved video still needs. (Pinned by hand: no "via", left alone.)
+  if (kind === 'video' && !on) {
+    list = list.flatMap((w) => {
+      if (!w.via?.includes(key)) return [w];
+      const via = w.via.filter((x) => x !== key);
+      return via.length ? [{ ...w, via }] : [];
+    });
+  }
   if (on) {
     let video;
     if (kind === 'video') {
@@ -726,6 +735,23 @@ app.post('/api/watch', express.json({ limit: '24kb' }), requireRefreshPassword, 
     }
     // Saving again keeps the date it was first saved.
     list.push({ kind, key, label: str(req.body?.label) || key, hist: str(req.body?.hist) || undefined, video, at: old?.at || new Date().toISOString() });
+    // Saving a video also follows its hashtags and its sound (while there's room in the watchlist).
+    if (kind === 'video') {
+      const f = req.body?.follow || {};
+      const follows = [
+        ...(Array.isArray(f.tags) ? f.tags.slice(0, 30) : []).map((t) => ({ kind: 'tag', key: str(t?.key, 100)?.toLowerCase().replace(/^#/, ''), label: str(t?.label, 101) })),
+        ...(f.sound ? [{ kind: 'sound', key: str(f.sound.key, 300), label: str(f.sound.label), hist: str(f.sound.hist, 300) || undefined }] : []),
+      ].filter((x) => x.key);
+      for (const x of follows) {
+        const i = list.findIndex((w) => w.kind === x.kind && w.key === x.key);
+        if (i >= 0) {
+          // Already followed: by hand (left as is), or for other saved videos (this one is added).
+          if (list[i].via && !list[i].via.includes(key)) list[i] = { ...list[i], via: [...list[i].via, key] };
+        } else if (list.filter((w) => w.kind !== 'video').length < MAX_WATCH) {
+          list.push({ ...x, label: x.label || x.key, via: [key], at: new Date().toISOString() });
+        }
+      }
+    }
   }
   await imports.setWatch(list);
   broadcast();
