@@ -820,7 +820,8 @@ app.get('/api/media', async (req, res) => {
       if (target.protocol !== 'https:' || !allowedMedia(target)) return res.status(403).end();
       const upstream = await fetch(target, {
         redirect: 'manual',
-        headers: { 'User-Agent': 'Mozilla/5.0', ...(req.headers.range ? { Range: req.headers.range } : {}) },
+        // The viewer's Accept is passed on so the CDN picks a format that browser can show (not HEIC for Chrome).
+        headers: { 'User-Agent': 'Mozilla/5.0', ...(req.headers.accept ? { Accept: req.headers.accept } : {}), ...(req.headers.range ? { Range: req.headers.range } : {}) },
         signal: ac.signal,
       });
       if (upstream.status >= 300 && upstream.status < 400 && upstream.headers.get('location')) {
