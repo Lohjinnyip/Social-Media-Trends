@@ -449,6 +449,20 @@ dialog.item .vid-meta p { -webkit-line-clamp: 4; }
 #savedVideos .watch-empty { grid-column: 1 / -1; }
 .watch-bar { display: flex; }
 .wvia { grid-column: 1; font-size: 11.5px; color: var(--muted); font-style: italic; }
+/* Hashtags, topics & sounds: by video (a box per saved video) or by type (a section per kind) */
+#view-watch .watch-list.by-video { align-items: start; }
+#view-watch .watch-list.by-type { display: flex; flex-direction: column; gap: 18px; }
+.wgroup { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 6px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.whead { display: flex; align-items: baseline; gap: 6px; padding: 6px 6px 8px; border-bottom: 1px solid var(--line); margin-bottom: 4px; color: var(--text); text-decoration: none; min-width: 0; }
+.whead b { font-size: 13.5px; white-space: nowrap; }
+.whead .muted { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+a.whead:hover b { color: var(--accent); }
+.whead .pbadge { position: static; font-size: 9.5px; padding: 2px 6px; flex: none; align-self: center; }
+#view-watch .wgroup .wrow { background: none; border: 0; padding: 6px; }
+#view-watch .wgroup .wrow:hover { background: var(--panel); }
+#view-watch .wgroup .wstat { flex-direction: row; font-size: 11.5px; }
+.wsection h3 { margin: 0 0 8px; font-size: 13px; }
+.wsec-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
 
 /* View-only share links */
 dialog.share { margin: auto; width: min(640px, 94vw); padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--text); }

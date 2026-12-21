@@ -139,7 +139,12 @@
       <div id="savedVideos" class="video-grid"></div>
     </div>
     <div class="panel" id="watchPanel">
-      <div class="panel-head"><h2>👀 Hashtags, topics &amp; sounds <span class="muted" id="watchCount"></span></h2></div>
+      <div class="panel-head"><h2>👀 Hashtags, topics &amp; sounds <span class="muted" id="watchCount"></span></h2>
+        <div class="seg small" id="watchGroup" aria-label="How to group them">
+          <button data-v="video" class="on" title="Each saved video's hashtags and sound together">By video</button>
+          <button data-v="type" title="Sounds, hashtags and topics in their own sections, the ones shared by the most saved videos first">By type</button>
+        </div>
+      </div>
       <div id="watchList" class="watch-list"></div>
       <p class="muted watch-empty watch-how" id="watchHow" hidden></p>
     </div>

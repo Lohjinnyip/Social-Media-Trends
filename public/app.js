@@ -47,7 +47,7 @@ function until(iso) {
 
 // ── State ────────────────────────────────────────────────────────────
 let state = null;
-const ui = { platform: 'all', sort: 'score', ttTag: '', soundKind: 'all', soundPlatform: 'all', tagPlatform: 'all', tagMove: 'all', lang: 'all', tab: 'social', newsView: 'latest', newsOutlet: 'all', watchPlatform: 'all' };
+const ui = { platform: 'all', sort: 'score', ttTag: '', soundKind: 'all', soundPlatform: 'all', tagPlatform: 'all', tagMove: 'all', lang: 'all', tab: 'social', newsView: 'latest', newsOutlet: 'all', watchPlatform: 'all', watchGroup: 'video' };
 const seenNews = new Set();
 let firstNewsLoad = true;
 const freshNews = new Set();
@@ -858,6 +858,7 @@ bindSeg('#platformFilter', 'platform');
 bindSeg('#soundFilter', 'soundKind');
 bindSeg('#langFilter', 'lang');
 bindSeg('#newsView', 'newsView');
+bindSeg('#watchGroup', 'watchGroup');
 $('#newsOutlets').addEventListener('click', (e) => {
   const b = e.target.closest('[data-outlet]');
   if (!b) return;
@@ -1494,16 +1495,61 @@ function renderWatch() {
     $('#watchList').innerHTML = `<p class="muted watch-empty">Nothing pinned yet. To follow something day by day:<br>${how}</p>`;
     return;
   }
-  $('#watchList').innerHTML = list.map((w) => {
-    const lines = watchStatus(w);
-    const name = watchName(w);
-    return `<div class="wrow">
-      <button type="button" class="wname" data-item="${w.kind}" data-key="${esc(w.key)}" title="History and details">${w.kind === 'sound' ? '♪ ' : ''}${esc(name)}</button>
-      <div class="wstat">${lines.length ? lines.map((l) => `<span class="${l.dropped ? 'down' : l.move === 'new' || l.move > 0 ? 'up' : l.move < 0 ? 'down' : ''}">${esc(l.text)}</span>`).join('') : '<span class="muted">Not in the current lists</span>'}</div>
-      ${w.via?.length ? `<div class="wvia">From saved video${w.via.length === 1 ? '' : 's'}: ${esc(w.via.map((k) => savedVideoName(savedVideo(k))).join(', '))}</div>` : ''}
-      <button type="button" class="x" data-unwatch="${w.kind}" data-key="${esc(w.key)}" title="Unpin" aria-label="Unpin ${esc(name)}">✕</button>
-    </div>`;
+  $('#watchList').className = `watch-list by-${ui.watchGroup === 'type' ? 'type' : 'video'}`;
+  $('#watchList').innerHTML = ui.watchGroup === 'type' ? watchByType(list) : watchByVideo(list, saved);
+}
+/** One followed hashtag, topic or sound. `viaNote`: how the saved videos it came from are told ('list' names them, 'others' counts the other ones). */
+function pinRow(w, viaNote, fromVideo) {
+  const lines = watchStatus(w);
+  const name = watchName(w);
+  const via = w.via || [];
+  const others = via.filter((k) => k !== fromVideo);
+  const note = viaNote === 'list'
+    ? (via.length ? `From ${via.length === 1 ? 'saved video' : `${via.length} saved videos`}: ${esc(via.map((k) => savedVideoName(savedVideo(k))).join(', '))}` : 'Pinned by you')
+    : others.length ? `Also in ${others.length} other saved video${others.length === 1 ? '' : 's'}` : '';
+  return `<div class="wrow">
+    <button type="button" class="wname" data-item="${w.kind}" data-key="${esc(w.key)}" title="History and details">${w.kind === 'sound' ? '♪ ' : ''}${esc(name)}</button>
+    <div class="wstat">${lines.length ? lines.map((l) => `<span class="${l.dropped ? 'down' : l.move === 'new' || l.move > 0 ? 'up' : l.move < 0 ? 'down' : ''}">${esc(l.text)}</span>`).join('') : '<span class="muted">Not in the current lists</span>'}</div>
+    ${note ? `<div class="wvia">${note}</div>` : ''}
+    <button type="button" class="x" data-unwatch="${w.kind}" data-key="${esc(w.key)}" title="Unpin${via.length > 1 ? ' (from every saved video)' : ''}" aria-label="Unpin ${esc(name)}">✕</button>
+  </div>`;
+}
+/** Sounds first, then hashtags A–Z. */
+const pinOrder = (a, b) => (a.kind === b.kind ? watchName(a).localeCompare(watchName(b)) : a.kind === 'sound' ? -1 : 1);
+/** By video: a box for each saved video (newest saved first) with its sound and hashtags, then what was pinned by hand. */
+function watchByVideo(list, saved) {
+  const boxes = saved.map((v) => {
+    const pins = list.filter((w) => w.via?.includes(v.key)).sort(pinOrder);
+    if (!pins.length) return '';
+    const vid = v.video;
+    const cap = (vid.caption || '').replace(/\s+/g, ' ').slice(0, 70);
+    return `<section class="wgroup">
+      <a class="whead" href="${esc(vid.url)}" target="_blank" rel="noopener" data-play="${esc(v.key)}" title="Play it (Ctrl+click opens ${PLATFORM_NAMES[vid.platform]})">
+        <span class="pbadge ${vid.platform}">${{ instagram: 'IG', facebook: 'FB', youtube: 'YT', tiktok: 'TT' }[vid.platform]}</span>
+        <b>${esc(savedVideoName(v))}</b>${cap ? `<span class="muted">${esc(cap)}</span>` : ''}
+      </a>
+      ${pins.map((w) => pinRow(w, 'others', v.key)).join('')}
+    </section>`;
   }).join('');
+  const mine = list.filter((w) => !w.via?.length).sort(pinOrder);
+  const empty = saved.filter((v) => !list.some((w) => w.via?.includes(v.key))).length;
+  return boxes
+    + (mine.length ? `<section class="wgroup"><div class="whead"><b>✋ Pinned by you</b></div>${mine.map((w) => pinRow(w, 'others')).join('')}</section>` : '')
+    + (empty ? `<p class="muted watch-empty">${empty} saved video${empty === 1 ? ' has' : 's have'} no hashtags or sound to follow.</p>` : '');
+}
+/** By type: sounds, hashtags and topics in their own sections, the ones shared by the most saved videos first. */
+function watchByType(list) {
+  const isTopic = (w) => w.kind === 'tag' && placesOf('topics', w.key).length && !placesOf('hashtags', w.key).length;
+  const order = (a, b) => (b.via?.length || 0) - (a.via?.length || 0) || watchName(a).localeCompare(watchName(b));
+  const sections = [
+    ['♪ Sounds', list.filter((w) => w.kind === 'sound')],
+    ['# Hashtags', list.filter((w) => w.kind === 'tag' && !isTopic(w))],
+    ['📌 Topics', list.filter(isTopic)],
+  ];
+  return sections.filter(([, l]) => l.length).map(([title, l]) => `<section class="wsection">
+    <h3>${title} <span class="muted">· ${l.length}</span></h3>
+    <div class="wsec-grid">${l.sort(order).map((w) => pinRow(w, 'list')).join('')}</div>
+  </section>`).join('');
 }
 
 async function setWatch(item, on) {
