@@ -1,14 +1,20 @@
-import { config, apifyFor } from '../config.js';
+import { config, apifyFor, perItem } from '../config.js';
 import { runActor } from './apify.js';
 import { pick, toNum, toIso, scoreVideo, dedupe, hashtagsFrom } from './util.js';
 
 const ACTOR = 'apify/instagram-hashtag-scraper';
+// Newest Reels of chosen accounts (IG_PAGES).
+const PAGE_ACTOR = 'apify/instagram-reel-scraper';
 const GRAPH = 'https://graph.facebook.com/v21.0';
 
 const useGraph = () => !apifyFor('instagram') && config.instagram.graphToken && config.instagram.graphUserId;
 
 export const instagramStatus = () => {
-  if (apifyFor('instagram')) return { connected: true, via: 'Apify · instagram-hashtag-scraper (Reels)' };
+  if (apifyFor('instagram')) {
+    const { hashtags, pages } = config.instagram;
+    const what = [hashtags.length && `${hashtags.length} hashtag${hashtags.length > 1 ? 's' : ''}`, pages.length && `${pages.length} page${pages.length > 1 ? 's' : ''}`].filter(Boolean).join(' + ');
+    return { connected: true, via: `Apify · Reels from ${what || 'nothing (set IG_HASHTAGS or IG_PAGES)'}` };
+  }
   if (useGraph()) return { connected: true, via: 'Meta Graph API · hashtag top media (no music data)' };
   return {
     connected: false,
@@ -87,12 +93,19 @@ async function fetchViaGraph() {
 
 export async function fetchInstagramVideos() {
   let videos;
+  const partialErrors = [];
   if (apifyFor('instagram')) {
-    const items = await runActor(ACTOR, {
-      hashtags: config.instagram.hashtags,
-      resultsType: 'reels',
-      resultsLimit: config.instagram.resultsLimit,
-    });
+    const { hashtags, hashtagPosts, pages, pagePosts } = config.instagram;
+    const since = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
+    const runs = [
+      hashtags.length && { what: 'hashtags', run: () => runActor(ACTOR, { hashtags, resultsType: 'reels', resultsLimit: perItem(hashtagPosts, hashtags.length) }, { paidItems: hashtagPosts }) },
+      pages.length && { what: 'pages', run: () => runActor(PAGE_ACTOR, { username: pages, resultsLimit: perItem(pagePosts, pages.length), onlyPostsNewerThan: since, skipPinnedPosts: true }, { paidItems: pagePosts }) },
+    ].filter(Boolean);
+    if (!runs.length) throw new Error('Set IG_HASHTAGS or IG_PAGES');
+    const done = await Promise.allSettled(runs.map((r) => r.run()));
+    const items = [];
+    done.forEach((d, i) => (d.status === 'fulfilled' ? items.push(...d.value) : partialErrors.push(`${runs[i].what}: ${d.reason.message}`)));
+    if (partialErrors.length === runs.length) throw new Error(partialErrors.join(' | '));
     videos = items
       .filter((i) => !i.error && (i.type === 'Video' || i.videoUrl || i.productType === 'clips' || i.videoPlayCount))
       .map(normalizeApify);
@@ -101,5 +114,5 @@ export async function fetchInstagramVideos() {
   } else {
     throw new Error('Instagram is not configured');
   }
-  return dedupe(videos).sort((a, b) => b.score - a.score);
+  return { videos: dedupe(videos).sort((a, b) => b.score - a.score), partialErrors };
 }

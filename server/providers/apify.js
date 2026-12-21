@@ -1,6 +1,7 @@
 import { config } from '../config.js';
 
-const BASE = 'https://api.apify.com/v2';
+// APIFY_API_URL is only for tests (a stand-in for Apify); leave it unset.
+const BASE = `${process.env.APIFY_API_URL?.trim() || 'https://api.apify.com'}/v2`;
 const POLL_MS = 5_000;
 const MAX_WAIT_MS = 10 * 60_000;
 
@@ -28,11 +29,12 @@ async function api(path, init = {}) {
 /**
  * Start an Apify actor, wait for it to finish, and return its dataset items.
  * Uses start + poll rather than run-sync so long scrapes don't hit the 300s cap.
+ * `paidItems` caps the results the whole run makes, and so is charged for (Apify's maxItems).
  */
-export async function runActor(actorId, input, { maxItems = 500 } = {}) {
+export async function runActor(actorId, input, { maxItems = 500, paidItems = 0 } = {}) {
   if (!config.apifyToken) throw new Error('APIFY_TOKEN is not set');
   const id = actorId.replace('/', '~');
-  const { data: run } = await api(`/acts/${id}/runs`, {
+  const { data: run } = await api(`/acts/${id}/runs${paidItems > 0 ? `?maxItems=${Math.ceil(paidItems)}` : ''}`, {
     method: 'POST',
     body: JSON.stringify(input),
   });

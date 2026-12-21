@@ -1,14 +1,20 @@
-import { config, apifyFor } from '../config.js';
+import { config, apifyFor, perItem } from '../config.js';
 import { runActor } from './apify.js';
 import { pick, toNum, toIso, scoreVideo, dedupe, hashtagsFrom } from './util.js';
 
 const ACTOR = 'apify/facebook-posts-scraper';
+// Public posts with chosen hashtags (FB_HASHTAGS).
+const HASHTAG_ACTOR = 'apify/facebook-hashtag-scraper';
 const GRAPH = 'https://graph.facebook.com/v21.0';
 
 const useGraph = () => !apifyFor('facebook') && config.facebook.graphToken && config.facebook.graphPages.length;
 
 export const facebookStatus = () => {
-  if (apifyFor('facebook')) return { connected: true, via: `Apify · facebook-posts-scraper (${config.facebook.pages.length} pages)` };
+  if (apifyFor('facebook')) {
+    const { hashtags, pages } = config.facebook;
+    const what = [pages.length && `${pages.length} page${pages.length > 1 ? 's' : ''}`, hashtags.length && `${hashtags.length} hashtag${hashtags.length > 1 ? 's' : ''}`].filter(Boolean).join(' + ');
+    return { connected: true, via: `Apify · posts from ${what || 'nothing (set FB_PAGES or FB_HASHTAGS)'}` };
+  }
   if (useGraph()) return { connected: true, via: 'Meta Graph API · page posts' };
   return {
     connected: false,
@@ -27,7 +33,8 @@ function isVideoPost(it) {
 }
 
 function normalizeApify(it) {
-  const media = (it.media || [])[0] || {};
+  // Page posts list pictures in `media`; hashtag posts in `attachments`.
+  const media = (it.media || it.attachments || [])[0] || {};
   const text = pick(it, 'text', 'message', 'postText') || '';
   return scoreVideo({
     id: `fb_${pick(it, 'postId', 'id', 'url')}`,
@@ -39,8 +46,9 @@ function normalizeApify(it) {
     postedAt: toIso(pick(it, 'time', 'timestamp', 'date')),
     stats: {
       views: toNum(pick(it, 'viewsCount', 'videoViewCount', 'playCount')),
-      likes: toNum(pick(it, 'likes', 'reactionsCount', 'topReactionsCount')),
-      comments: toNum(pick(it, 'comments', 'commentsCount')),
+      likes: toNum(pick(it, 'likes', 'reactionsCount', 'likesCount', 'topReactionsCount')),
+      // Hashtag posts have `comments` as a list of comments and the count in `commentsCount`.
+      comments: toNum(Array.isArray(it.comments) ? it.commentsCount ?? it.comments.length : pick(it, 'comments', 'commentsCount')),
       shares: toNum(pick(it, 'shares', 'sharesCount')),
     },
     sound: null, // Facebook doesn't expose the audio track of a post.
@@ -84,14 +92,22 @@ async function fetchViaGraph() {
 
 export async function fetchFacebookVideos() {
   let posts;
+  const partialErrors = [];
   if (apifyFor('facebook')) {
+    const { pages, pagePosts, hashtags, hashtagPosts } = config.facebook;
     const since = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10);
-    const items = await runActor(ACTOR, {
-      startUrls: config.facebook.pages.map((url) => ({ url })),
-      resultsLimit: config.facebook.resultsPerPage,
-      onlyPostsNewerThan: since,
-    });
+    const runs = [
+      pages.length && { what: 'pages', run: () => runActor(ACTOR, { startUrls: pages.map((url) => ({ url })), resultsLimit: perItem(pagePosts, pages.length), onlyPostsNewerThan: since }, { paidItems: pagePosts }) },
+      hashtags.length && { what: 'hashtags', run: () => runActor(HASHTAG_ACTOR, { keywordList: hashtags, resultsLimit: perItem(hashtagPosts, hashtags.length) }, { paidItems: hashtagPosts }) },
+    ].filter(Boolean);
+    if (!runs.length) throw new Error('Set FB_PAGES or FB_HASHTAGS');
+    const done = await Promise.allSettled(runs.map((r) => r.run()));
+    const items = [];
+    done.forEach((d, i) => (d.status === 'fulfilled' ? items.push(...d.value) : partialErrors.push(`${runs[i].what}: ${d.reason.message}`)));
+    if (partialErrors.length === runs.length) throw new Error(partialErrors.join(' | '));
     posts = items.filter((i) => !i.error).map(normalizeApify);
+    // Every post is paid for, so all are kept (photos and text too); videos rank first.
+    return { videos: dedupe(posts).sort((a, b) => b.isVideo - a.isVideo || b.score - a.score), partialErrors };
   } else if (useGraph()) {
     posts = await fetchViaGraph();
   } else {
@@ -99,5 +115,5 @@ export async function fetchFacebookVideos() {
   }
   // Prefer video posts; fall back to all posts if pages published no videos in the window.
   const videos = posts.filter((p) => p.isVideo);
-  return dedupe(videos.length ? videos : posts).sort((a, b) => b.score - a.score);
+  return { videos: dedupe(videos.length ? videos : posts).sort((a, b) => b.score - a.score), partialErrors };
 }

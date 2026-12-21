@@ -122,8 +122,8 @@ TikTok, Instagram and Facebook have **no official API that returns "trending vid
 | Platform | Official API reality | What this app uses |
 |---|---|---|
 | TikTok | Research API is limited to approved academics. Display API only returns your own videos. | Apify `clockworks/tiktok-scraper`: searches Malaysian queries and hashtags from a Malaysian proxy for the last 24h, sorted by likes. Returns full music metadata. Apify `automation-lab/tiktok-trends-scraper` adds Creative Center Malaysia hashtags and Explore sounds. |
-| Instagram | Graph API hashtag search needs a Business account and returns no music info. Limited to 30 hashtags per week. | Apify `apify/instagram-hashtag-scraper` in Reels mode, which includes song and artist. Graph API is supported as a fallback. |
-| Facebook | Graph API only reads pages you manage, unless your app has *Page Public Content Access*. | Apify `apify/facebook-posts-scraper` over a configurable list of Malaysian pages (`FB_PAGES`). Graph API is supported as a fallback. |
+| Instagram | Graph API hashtag search needs a Business account and returns no music info. Limited to 30 hashtags per week. | Apify: Reels from hashtags (`apify/instagram-hashtag-scraper`, `IG_HASHTAGS`) and the newest Reels of chosen accounts (`apify/instagram-reel-scraper`, `IG_PAGES`), with song and artist. Graph API is supported as a fallback. |
+| Facebook | Graph API only reads pages you manage, unless your app has *Page Public Content Access*. | Apify: posts from a list of Malaysian pages (`apify/facebook-posts-scraper`, `FB_PAGES`) and public posts with chosen hashtags (`apify/facebook-hashtag-scraper`, `FB_HASHTAGS`). Photo and text posts are kept too; videos come first. Graph API is supported as a fallback. |
 | News | — | Free RSS feeds. A `NEWSAPI_KEY` is optional. |
 
 One Apify token covers all three platforms: sign up at [console.apify.com](https://console.apify.com) and copy it from *Settings → API & Integrations*.
@@ -136,8 +136,12 @@ Apify charges **per result** (prices read 2026-11-22). Rates on the Free plan / 
 |---|---|
 | TikTok videos (`clockworks/tiktok-scraper`) | $0.0037 / $0.003, plus $0.0013 / $0.001 for each add-on. This app uses two: the Malaysia location and the 24h date filter. |
 | TikTok trends (`automation-lab/tiktok-trends-scraper`) | $0.05 per sound run + $0.0062 per sound, $0.002 per Creative Center hashtag |
-| Instagram Reels (`apify/instagram-hashtag-scraper`) | $0.0026 / $0.0023 |
-| Facebook posts (`apify/facebook-posts-scraper`) | $0.005 / $0.004 |
+| Instagram Reels by hashtag (`apify/instagram-hashtag-scraper`) | $0.0026 / $0.0023 |
+| Instagram Reels by account (`apify/instagram-reel-scraper`) | $0.0026 / $0.0023, plus $0.001 a run |
+| Facebook posts by page (`apify/facebook-posts-scraper`) | $0.005 / $0.004, plus $0.001 a run and $0.002 / $0.001 for the date filter |
+| Facebook posts by hashtag (`apify/facebook-hashtag-scraper`) | $0.005 |
+
+The post counts (`IG_HASHTAG_POSTS`, `IG_PAGE_POSTS`, `FB_PAGE_POSTS`, `FB_HASHTAG_POSTS`) are totals per pull: each is shared out over its list, and the Apify run is capped at it (Apify's `maxItems`), so that's what you pay for. The older per-item settings `IG_RESULTS_LIMIT` (per hashtag) and `FB_RESULTS_PER_PAGE` (per page) still apply when the totals aren't set.
 
 Estimated monthly cost with the default result counts, worst case:
 
@@ -151,13 +155,15 @@ Estimated monthly cost with the default result counts, worst case:
 
 `npm run check` prints the estimate for your exact `.env`, and the server logs it on startup. Other ways to keep cost down:
 
-- Results are cached in `data/cache.json`, so restarting the server does **not** re-scrape while the cache is fresh.
+- Results are cached in `data/cache.json`, so restarting the server does **not** re-scrape while the cache is fresh. With the gist backup (`GITHUB_TOKEN`), the paid sources' last results are kept there too, so a host that wipes its disk on restart (Render) doesn't pay for them again either.
 - A manual "↻ refresh" on a paid source is throttled to once every 2 min. Each click costs one refresh.
-- Lower `TIKTOK_RESULTS_PER_QUERY`, `IG_RESULTS_LIMIT`, `FB_RESULTS_PER_PAGE`, or the number of queries, hashtags and pages.
+- Lower `TIKTOK_RESULTS_PER_QUERY`, the post totals above, or the number of queries.
 - Set a monthly usage limit in Apify (*Settings → Usage & Billing*) as a hard cap.
 - Use the token for fewer platforms with `APIFY_SOURCES` (for example `APIFY_SOURCES=instagram`). Job sites are switched off separately in `JOB_SOURCES`.
 
-**Instagram only, on Apify's free plan:** set `APIFY_SOURCES=instagram`, remove `jobstreet,linkedin,indeed` from `JOB_SOURCES`, and set `SOCIAL_REFRESH_MINUTES=10080` (once a week). Each pull is 3 hashtags × 10 Reels ≈ $0.08, so the free $5/month covers dozens of pulls. Use the ↻ button on the Instagram panel whenever you want fresh data in between. Refresh intervals are capped at 24 days.
+**Fixed pull days:** `SOCIAL_DAYS=mon-fri` (or `mon,wed,fri`, or `daily`) with `SOCIAL_TIME=09:00` pulls TikTok, Instagram and Facebook (whichever use Apify) once a day on those days, Malaysia time, instead of every `SOCIAL_REFRESH_MINUTES`. A server that was asleep at that time (Render's free plan sleeps when nobody visits) pulls when it next wakes, unless the next pull is under 4 hours away. A failed pull is tried again an hour later, at most 3 times. The ↻ button still pulls at any time (each click is paid for).
+
+**Instagram and Facebook on Apify's free plan ($5/month):** set `APIFY_SOURCES=instagram,facebook`, `SOCIAL_DAYS=mon-fri`, each of the four post totals to `5`, and remove `jobstreet,linkedin,indeed` from `JOB_SOURCES` (they'd use most of the $5). That's 20 posts a weekday (10 Instagram Reels, 10 Facebook posts; about 100 a week), about $0.08 a pull, $0.40 a week, under $2 a month. Refresh intervals are capped at 24 days.
 
 News is free and refreshes every **3 min** (`NEWS_REFRESH_MINUTES`).
 

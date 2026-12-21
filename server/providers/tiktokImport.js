@@ -438,8 +438,8 @@ export function createImportStore(file, backup = null) {
   let archiveError = null;
   let queue = Promise.resolve();
   let backupQueue = Promise.resolve();
-  // The archive leaves out the last raw capture: it's only for fixing parsing problems.
-  const forArchive = ({ lastRaw, readByTag, ...rest }) => rest;
+  // The archive leaves out the last raw capture (it's only for fixing parsing problems) and the paid sources' results.
+  const forArchive = ({ lastRaw, readByTag, paid, ...rest }) => rest;
   /** Copies days that are in the backup's history but not yet in the monthly archive (e.g. from before the archive existed). */
   async function backfill() {
     const [history, archived] = await Promise.all([backup.history(), backup.archived()]);
@@ -463,7 +463,9 @@ export function createImportStore(file, backup = null) {
     }
     return false;
   };
-  const newest = (st) => Math.max(0, ...IMPORT_TYPES.map((t) => Date.parse(st?.[t]?.importedAt) || 0));
+  // The latest change: an import, or a paid source's result (both are in the backup).
+  const newest = (st) => Math.max(0, ...IMPORT_TYPES.map((t) => Date.parse(st?.[t]?.importedAt) || 0),
+    ...Object.values(st?.paid || {}).map((p) => Date.parse(p?.updatedAt) || 0));
   /** Changes one pull's tag (null for none), without saving. A tagged pull replaces that tag's older pull. */
   function retagPull(type, at, tag) {
     const st = state[type];
@@ -662,6 +664,16 @@ export function createImportStore(file, backup = null) {
     async setWatch(list) {
       if (list.length) state.watch = list;
       else delete state.watch;
+      await persist();
+    },
+    /**
+     * The last results of the paid sources (Instagram and Facebook via Apify, …): { [source]: { payload, updatedAt } }.
+     * Kept with the imports, so the backup has them: a host that wipes its disk on restart (Render) then doesn't
+     * pay to pull them again, and a fixed pull day (SOCIAL_DAYS) knows it has already run.
+     */
+    paid: () => state.paid || {},
+    async setPaid(name, entry) {
+      state.paid = { ...state.paid, [name]: entry };
       await persist();
     },
     /** View-only share links, [{ id, name, at }]. Only ids: a working link also needs the server's secret. */

@@ -16,6 +16,7 @@ import { fetchYouTube, youtubeStatus } from './providers/youtube.js';
 import { fetchSearchTrends } from './providers/searchTrends.js';
 import { JOB_SOURCES, JOB_FETCHERS, jobSourceStatus, mergeJobs } from './providers/jobs.js';
 import { costSummary } from './cost.js';
+import { pullDays } from './pullDays.js';
 import { createGistBackup } from './providers/gistBackup.js';
 import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLikeVideos, isShown, IMPORT_TYPES, BOOKMARK_VERSION, myDay, tagOf, cleanTag, CATEGORIES } from './providers/tiktokImport.js';
 import { scoreVideo } from './providers/util.js';
@@ -110,19 +111,55 @@ async function refresh(name) {
     d.error = result?.partialErrors?.length ? `Some feeds failed: ${result.partialErrors.join(' | ')}` : null;
     console.log(`[${name}] refreshed in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
     saveCache();
+    // Paid results also go into the backup, so a restart on a wiped disk doesn't pay for them again.
+    if (src.paid) imports.setPaid(name, { payload: d.payload, updatedAt: d.updatedAt }).catch((e) => console.error(`[${name}] could not keep the result:`, e.message));
   } catch (e) {
     d.error = e.message;
     console.error(`[${name}] ${e.message}`);
   } finally {
     d.running = false;
-    d.nextAt = new Date(Date.now() + src.intervalMs).toISOString();
+    d.nextAt = new Date(fixedDays(name) ? nextSlot() : Date.now() + src.intervalMs).toISOString();
     broadcast();
   }
+}
+
+// ── Fixed pull days (SOCIAL_DAYS + SOCIAL_TIME, Malaysia time) ───────
+// For the paid social pulls: once a day on the chosen days, instead of every SOCIAL_REFRESH_MINUTES.
+// A server that was asleep at that time (Render's free plan) pulls when it wakes, unless the next pull is near.
+const fixedDays = (name) => !!config.refresh.socialDays && ['tiktok', 'instagram', 'facebook'].includes(name);
+const slots = config.refresh.socialDays ? pullDays(config.refresh.socialDays, config.refresh.socialTime) : null;
+const lastSlot = (now) => slots.last(now);
+const nextSlot = (now) => slots.next(now);
+const CATCH_UP_UNLESS_NEXT_WITHIN_MS = 4 * 3600_000;
+const RETRY_AFTER_MS = 3600_000;
+const TRIES_PER_SLOT = 3;
+/** Whether a fixed-day source should pull now: its last pull time has passed since it last pulled. */
+function dueNow(name, now = Date.now()) {
+  const d = data[name];
+  const slot = lastSlot(now);
+  if (!slot || (d.updatedAt && Date.parse(d.updatedAt) >= slot)) return false;
+  // Missed while asleep, and the next pull is close: wait for that one rather than pull twice.
+  if (now - slot > 30 * 60_000 && nextSlot(now) - now < CATCH_UP_UNLESS_NEXT_WITHIN_MS) return false;
+  // Every try is paid for: a failed pull is tried again an hour later, at most 3 times per pull.
+  if (d.tries?.slot !== slot) d.tries = { slot, n: 0, at: 0 };
+  return d.tries.n < TRIES_PER_SLOT && now - d.tries.at >= RETRY_AFTER_MS;
 }
 
 function schedule() {
   for (const [name, src] of Object.entries(SOURCES)) {
     if (!src.enabled()) continue;
+    if (fixedDays(name)) {
+      const tick = () => {
+        if (src.enabled() && dueNow(name)) {
+          data[name].tries.n++;
+          data[name].tries.at = Date.now();
+          refresh(name);
+        } else if (!data[name].running) data[name].nextAt = new Date(nextSlot()).toISOString();
+      };
+      tick();
+      setInterval(tick, 5 * 60_000);
+      continue;
+    }
     const age = data[name].updatedAt ? Date.now() - Date.parse(data[name].updatedAt) : Infinity;
     // Paid sources: don't re-scrape on every restart if the cache is still fresh.
     const firstIn = !src.paid || age >= src.intervalMs ? 0 : src.intervalMs - age;
@@ -710,6 +747,11 @@ app.get('/api/media', async (req, res) => {
 
 await loadCache();
 await imports.load();
+// The paid sources' last results, from the backup when this machine's cache is older (or wiped).
+for (const [name, saved] of Object.entries(imports.paid())) {
+  const d = data[name];
+  if (d && saved?.updatedAt && (!d.updatedAt || saved.updatedAt > d.updatedAt)) Object.assign(d, { payload: saved.payload, updatedAt: saved.updatedAt });
+}
 // In the background: reading earlier days from GitHub shouldn't hold up startup.
 moves.run().then(() => history.weekly()).catch((e) => console.error('[history] could not read the archive:', e.message));
 schedule();
