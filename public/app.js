@@ -47,8 +47,7 @@ function until(iso) {
 
 // ── State ────────────────────────────────────────────────────────────
 let state = null;
-const ui = { platform: 'all', sort: 'score', ttTag: '', soundKind: 'all', soundPlatform: 'all', tagPlatform: 'all', tagMove: 'all', lang: 'all', tab: 'social', jobSource: 'all', jobQuery: 'all', jobSort: 'newest' };
-let jobSearch = '';
+const ui = { platform: 'all', sort: 'score', ttTag: '', soundKind: 'all', soundPlatform: 'all', tagPlatform: 'all', tagMove: 'all', lang: 'all', tab: 'social', newsView: 'latest', newsOutlet: 'all' };
 const seenNews = new Set();
 let firstNewsLoad = true;
 const freshNews = new Set();
@@ -58,6 +57,8 @@ try {
   const saved = JSON.parse(localStorage.getItem('pulse-ui') || '{}');
   Object.assign(ui, saved);
   if (saved.theme) document.documentElement.dataset.theme = saved.theme;
+  // Settings left over from the old Jobs tab.
+  for (const k of ['jobSource', 'jobQuery', 'jobSort']) delete ui[k];
 } catch {}
 const saveUi = () => { try { localStorage.setItem('pulse-ui', JSON.stringify(ui)); } catch {} };
 
@@ -71,8 +72,6 @@ const CC_PAGES = {
   // TikTok's songs cleared for business use. Creative Center (2026) no longer has a trending-songs chart.
   music: 'https://ads.tiktok.com/business/creativecenter/music/pc/en',
 };
-const JOB_SITES = { jobstreet: 'JobStreet', linkedin: 'LinkedIn', indeed: 'Indeed', google: 'Google Jobs', careerjet: 'Careerjet' };
-for (const [k, v] of Object.entries(JOB_SITES)) LABEL[`jobs_${k}`] = v;
 
 function statusChip(k) {
   const s = state.sources[k];
@@ -193,7 +192,6 @@ function setTtTag(tag) {
 
 function renderStatus() {
   $('#status').innerHTML = ['tiktok', 'instagram', 'facebook', 'youtube', 'tiktokTrends'].map(statusChip).join('') + importChip() + ['searchTrends', 'news'].map(statusChip).join('');
-  $('#jobStatus').innerHTML = Object.keys(JOB_SITES).map((k) => statusChip(`jobs_${k}`)).join('');
 }
 
 function allVideos() {
@@ -656,23 +654,90 @@ function renderSearchTrends() {
   </li>`).join('');
 }
 
+// Google News names the same outlet a few ways; these become one.
+const OUTLET_ALIAS = { 'NST Online': 'New Straits Times', 'The Star Online': 'The Star', 'FMT': 'Free Malaysia Today', 'Kosmo Online': 'Kosmo', 'Malaysiakini.com': 'Malaysiakini', 'Berita Harian Online': 'Berita Harian', 'Bernama.com': 'Bernama' };
+const outletOf = (n) => OUTLET_ALIAS[n.source] || n.source || 'Unknown';
+// Fixed colours for the outlets that come up most; others get one from the palette, always the same for the same name.
+const OUTLET_COLOR = {
+  'Free Malaysia Today': '#e8542f', 'Malay Mail': '#1f8fd6', 'New Straits Times': '#2563c9', 'Bernama': '#d4a21a',
+  'The Star': '#d9263c', 'Malaysiakini': '#16a37b', 'Harian Metro': '#e0742a', 'Berita Harian': '#2a9d8f',
+  'Astro Awani': '#9b4dca', 'Utusan Malaysia': '#c0392b', 'Sinar Harian': '#e8b31a', 'The Edge Malaysia': '#3c7d3a',
+  'CNA': '#b5223b', 'Reuters': '#f27b19', 'The Sun Malaysia': '#f2a516',
+};
+const OUTLET_PALETTE = ['#e8542f', '#1f8fd6', '#16a37b', '#9b4dca', '#d4a21a', '#d9356f', '#2a9d8f', '#6b7fd7', '#c26a2c', '#5a9e3b'];
+function outletColor(name) {
+  if (OUTLET_COLOR[name]) return OUTLET_COLOR[name];
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.codePointAt(0)) >>> 0;
+  return OUTLET_PALETTE[h % OUTLET_PALETTE.length];
+}
+const viaNote = (n) => (/^Google News/.test(n.feed || '') ? ` · found through ${n.feed}` : '');
+const outletTag = (name, n) => `<span class="outlet" style="--oc:${outletColor(name)}" title="Published by ${esc(name)}${n ? esc(viaNote(n)) : ''}">${esc(name)}</span>`;
+const OTHERS = '__others';
+const NEWS_SHOWN = 48;
+const PER_OUTLET = 6;
+
 function renderNews() {
-  const items = state.news.filter((n) => ui.lang === 'all' || n.lang === ui.lang).slice(0, 80);
-  if (!items.length) {
+  const all = state.news.filter((n) => ui.lang === 'all' || n.lang === ui.lang);
+  if (!all.length) {
     const s = state.sources.news;
-    $('#news').innerHTML = `<li class="empty">${s.running || !s.updatedAt ? 'Loading headlines…' : esc(s.error || 'No headlines')}</li>`;
+    $('#newsCount').textContent = '';
+    $('#newsOutlets').innerHTML = '';
+    $('#news').className = 'news-wrap';
+    $('#news').innerHTML = `<div class="empty">${s.running || !s.updatedAt ? 'Loading headlines…' : esc(s.error || 'No headlines')}</div>`;
     return;
   }
-  $('#news').innerHTML = items.map((n) => {
-    const fresh = freshNews.has(n.id);
-    return `<li class="${flashNews.has(n.id) ? 'fresh' : ''}"><a href="${esc(n.url)}" target="_blank" rel="noopener" class="${n.image ? '' : 'noimg'}">
-      <div>
-        <div class="ntitle">${fresh ? '<span class="new">NEW</span>' : ''}${esc(n.title)}</div>
-        <div class="nmeta">${esc(n.source)} · ${ago(n.publishedAt)}</div>
-      </div>
-      ${n.image ? `<img class="nimg" loading="lazy" referrerpolicy="no-referrer" src="${esc(n.image)}" alt="" onerror="this.parentElement.classList.add('noimg');this.remove()">` : ''}
-    </a></li>`;
-  }).join('');
+  // Outlets with one headline share an "Other outlets" chip, so the row stays short.
+  const counts = new Map();
+  for (const n of all) counts.set(outletOf(n), (counts.get(outletOf(n)) || 0) + 1);
+  const main = [...counts].filter(([, c]) => c >= 2).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const others = [...counts].filter(([, c]) => c < 2).map(([k]) => k);
+  const isOther = (n) => others.includes(outletOf(n));
+  if (ui.newsOutlet !== 'all' && ui.newsOutlet !== OTHERS && !counts.has(ui.newsOutlet)) ui.newsOutlet = 'all';
+  if (ui.newsOutlet === OTHERS && !others.length) ui.newsOutlet = 'all';
+  const chip = (key, label, n, color) => `<button type="button" class="chip${ui.newsOutlet === key ? ' on' : ''}" data-outlet="${esc(key)}"${color ? ` style="--oc:${color}"` : ''}>${color ? '<i class="odot"></i>' : ''}${esc(label)} <small>${n}</small></button>`;
+  $('#newsOutlets').innerHTML = chip('all', 'All outlets', all.length)
+    + main.map(([k, c]) => chip(k, k, c, outletColor(k))).join('')
+    + (others.length ? chip(OTHERS, 'Other outlets', others.length) : '');
+
+  const items = ui.newsOutlet === 'all' ? all : all.filter((n) => (ui.newsOutlet === OTHERS ? isOther(n) : outletOf(n) === ui.newsOutlet));
+  $('#newsCount').textContent = items.length !== all.length ? `· ${items.length} of ${all.length} headlines` : `· ${all.length} headlines from ${counts.size} outlet${counts.size === 1 ? '' : 's'}`;
+
+  if (ui.newsView === 'outlet') {
+    // One column per outlet, busiest first; singletons go together at the end.
+    const groups = new Map();
+    for (const n of items) {
+      const g = isOther(n) ? OTHERS : outletOf(n);
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(n);
+    }
+    const order = [...groups.keys()].sort((a, b) => (a === OTHERS) - (b === OTHERS) || groups.get(b).length - groups.get(a).length);
+    $('#news').className = 'news-outlet-grid';
+    $('#news').innerHTML = order.map((g) => {
+      const list = groups.get(g);
+      const name = g === OTHERS ? 'Other outlets' : g;
+      return `<section class="ogroup" style="--oc:${g === OTHERS ? 'var(--muted)' : outletColor(g)}">
+        <h3><i class="odot"></i>${esc(name)} <small>${list.length}</small></h3>
+        <ul>${list.slice(0, PER_OUTLET).map((n) => `<li class="${flashNews.has(n.id) ? 'fresh' : ''}"><a href="${esc(n.url)}" target="_blank" rel="noopener">
+          <span class="ntitle">${freshNews.has(n.id) ? '<span class="new">NEW</span>' : ''}${esc(n.title)}</span>
+          <span class="nmeta">${g === OTHERS ? `${outletTag(outletOf(n), n)} · ` : ''}${n.publishedAt ? ago(n.publishedAt) : 'time not given'}</span>
+        </a></li>`).join('')}</ul>
+        ${list.length > PER_OUTLET ? `<button type="button" class="morebtn" data-outlet-all="${esc(g)}">All ${list.length} from ${esc(name)}</button>` : ''}
+      </section>`;
+    }).join('');
+  } else {
+    $('#news').className = 'news-wrap';
+    $('#news').innerHTML = `<ul class="news-cards">${capped('news', items, NEWS_SHOWN).map((n) => {
+      const name = outletOf(n);
+      return `<li class="${flashNews.has(n.id) ? 'fresh' : ''}" style="--oc:${outletColor(name)}"><a href="${esc(n.url)}" target="_blank" rel="noopener" class="${n.image ? '' : 'noimg'}">
+        <div>
+          <div class="nmeta">${outletTag(name, n)} · ${n.publishedAt ? ago(n.publishedAt) : 'time not given'}</div>
+          <div class="ntitle">${freshNews.has(n.id) ? '<span class="new">NEW</span>' : ''}${esc(n.title)}</div>
+        </div>
+        ${n.image ? `<img class="nimg" loading="lazy" referrerpolicy="no-referrer" src="${esc(n.image)}" alt="" onerror="this.parentElement.classList.add('noimg');this.remove()">` : ''}
+      </a></li>`;
+    }).join('')}</ul>${moreBtn('news', items.length, NEWS_SHOWN)}`;
+  }
   flashNews = new Set();
 }
 
@@ -691,90 +756,8 @@ function trackNewNews() {
   }
 }
 
-// ── Jobs ─────────────────────────────────────────────────────────────
-function jobSetupCard() {
-  return `<div class="setup">
-    <h3>Connect job sources</h3>
-    <p>LinkedIn, JobStreet, Indeed, Maukerja and Hiredly don't offer public job-search APIs, so each site is reached a different way:</p>
-    <ol>
-      <li><b>Google Jobs (free, 250 searches/month):</b> sign up at <a href="https://serpapi.com/users/sign_up" target="_blank" rel="noopener"><u>serpapi.com</u></a> and set <code>SERPAPI_KEY</code>. Google lists jobs from Maukerja, Hiredly, JobStreet, LinkedIn and more.</li>
-      <li><b>Careerjet (free):</b> register as a publisher at <a href="https://www.careerjet.com/partners/register/as-publisher" target="_blank" rel="noopener"><u>careerjet.com/partners</u></a> and set <code>CAREERJET_API_KEY</code>.</li>
-      <li><b>JobStreet, LinkedIn, Indeed (paid via Apify):</b> set <code>APIFY_TOKEN</code>. Costs about $0.002 per job on JobStreet and LinkedIn, $0.0001 on Indeed.</li>
-    </ol>
-    <p>Then restart with <code>npm start</code>. Searches are set by <code>JOB_QUERIES</code> in <code>.env</code>.</p>
-  </div>`;
-}
-
-function filteredJobs() {
-  const q = jobSearch.trim().toLowerCase();
-  let list = state.jobs.filter((j) =>
-    (ui.jobSource === 'all' || j.sites.some((s) => s.source === ui.jobSource)) &&
-    (ui.jobQuery === 'all' || j.query === ui.jobQuery) &&
-    (!q || `${j.title} ${j.company} ${j.location} ${j.via || ''}`.toLowerCase().includes(q)));
-  if (ui.jobSort === 'salary') list = [...list].sort((a, b) => (!!b.salary - !!a.salary) || Date.parse(b.postedAt || 0) - Date.parse(a.postedAt || 0));
-  if (ui.jobSort === 'sites') list = [...list].sort((a, b) => b.sites.length - a.sites.length || Date.parse(b.postedAt || 0) - Date.parse(a.postedAt || 0));
-  return list;
-}
-
-function jobRow(j) {
-  const initial = esc((j.company || j.title || '?').trim()[0]?.toUpperCase() || '?');
-  const sites = j.sites.map((s) => `<a class="site ${s.source}" href="${esc(s.url)}" target="_blank" rel="noopener" title="Open on ${esc(JOB_SITES[s.source])}${s.via ? ' (via ' + esc(s.via) + ')' : ''}">${esc(JOB_SITES[s.source])}${s.via ? ' · ' + esc(s.via) : ''}</a>`).join('');
-  return `<article class="jrow">
-    <div class="jlogo">${j.logo ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(j.logo)}" alt="" onerror="this.replaceWith('${initial}')">` : initial}</div>
-    <div style="min-width:0">
-      <a class="jtitle" href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.title)}</a>
-      <div class="jco">${esc(j.company || 'Company not listed')}${j.location ? ' · ' + esc(j.location) : ''}</div>
-      ${j.description ? `<div class="jdesc">${esc(j.description)}</div>` : ''}
-      <div class="jmeta">
-        ${j.salary ? `<span class="pill salary">${esc(j.salary)}</span>` : ''}
-        ${j.type ? `<span class="pill">${esc(j.type)}</span>` : ''}
-        ${sites}
-      </div>
-    </div>
-    <div class="jright">${j.postedAt ? ago(j.postedAt) : ''}${j.query ? `<div style="margin-top:4px">“${esc(j.query)}”</div>` : ''}</div>
-  </article>`;
-}
-
-function barList(entries, total) {
-  if (!entries.length) return '<div class="empty">No data yet.</div>';
-  const max = Math.max(...entries.map((e) => e[1]));
-  return entries.map(([name, n]) => `<div class="barrow"><span>${esc(name)}</span><span class="muted">${n}</span><div class="bar"><i style="width:${(n / max) * 100}%"></i></div></div>`).join('');
-}
-
-function countBy(list, fn) {
-  const m = new Map();
-  for (const j of list) for (const k of [].concat(fn(j))) if (k) m.set(k, (m.get(k) || 0) + 1);
-  return [...m.entries()].sort((a, b) => b[1] - a[1]);
-}
-
-function renderJobs() {
-  // Source + query filters
-  const seg = $('#jobSourceFilter');
-  seg.innerHTML = [['all', 'All sites'], ...Object.entries(JOB_SITES)].map(([k, v]) => `<button data-v="${k}" class="${ui.jobSource === k ? 'on' : ''}">${v}</button>`).join('');
-  $('#jobQueryFilter').innerHTML = ['all', ...(state.jobQueries || [])].map((q) => `<button class="chip ${ui.jobQuery === q ? 'on' : ''}" data-q="${esc(q)}">${q === 'all' ? 'All searches' : esc(q)}</button>`).join('');
-
-  const anyJobSource = Object.keys(JOB_SITES).some((k) => state.providers[`jobs_${k}`]?.connected);
-  const list = filteredJobs();
-  $('#jobCount').textContent = state.jobs.length ? `· ${list.length}${list.length !== state.jobs.length ? ' of ' + state.jobs.length : ''}` : '';
-  if (!anyJobSource) {
-    $('#jobs').innerHTML = jobSetupCard();
-  } else if (!list.length) {
-    const running = Object.keys(JOB_SITES).some((k) => state.sources[`jobs_${k}`]?.running);
-    const errs = Object.keys(JOB_SITES).map((k) => state.sources[`jobs_${k}`]?.error && `${JOB_SITES[k]}: ${state.sources[`jobs_${k}`].error}`).filter(Boolean);
-    $('#jobs').innerHTML = `<div class="empty">${running ? 'Fetching jobs…' : state.jobs.length ? 'No jobs match these filters.' : 'No jobs yet.'}${errs.length ? '<br>' + errs.map(esc).join('<br>') : ''}</div>`;
-  } else {
-    $('#jobs').innerHTML = list.slice(0, 300).map(jobRow).join('');
-  }
-
-  const all = state.jobs;
-  $('#jobBySite').innerHTML = barList(countBy(all, (j) => j.sites.map((s) => JOB_SITES[s.source])), all.length);
-  $('#jobCompanies').innerHTML = barList(countBy(all, (j) => j.company).slice(0, 10));
-  $('#jobLocations').innerHTML = barList(countBy(all, (j) => (j.location || '').split(',')[0].trim()).slice(0, 10));
-}
-
 function render() {
   if (!state) return;
-  renderJobs();
   renderStatus();
   renderReminder();
   renderWatch();
@@ -857,6 +840,25 @@ function bindSeg(sel, key) {
 bindSeg('#platformFilter', 'platform');
 bindSeg('#soundFilter', 'soundKind');
 bindSeg('#langFilter', 'lang');
+bindSeg('#newsView', 'newsView');
+$('#newsOutlets').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-outlet]');
+  if (!b) return;
+  ui.newsOutlet = b.dataset.outlet;
+  saveUi();
+  renderNews();
+});
+// "All 25 from …" under an outlet's column: that outlet's headlines, newest first.
+$('#news').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-outlet-all]');
+  if (!b) return;
+  ui.newsOutlet = b.dataset.outletAll;
+  ui.newsView = 'latest';
+  saveUi();
+  $('#newsView').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.v === 'latest'));
+  renderNews();
+  $('.news-panel').scrollIntoView({ block: 'start', behavior: 'smooth' });
+});
 $('#sortBy').value = ui.sort;
 $('#sortBy').addEventListener('change', (e) => { ui.sort = e.target.value; saveUi(); render(); });
 $('#ttTagSel').addEventListener('change', (e) => setTtTag(e.target.value));
@@ -867,18 +869,13 @@ function showTab(tab) {
   saveUi();
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   $('#view-social').hidden = tab !== 'social';
-  $('#view-jobs').hidden = tab !== 'jobs';
+  $('#view-trends').hidden = tab !== 'trends';
   history.replaceState(null, '', `#tab=${tab}`);
 }
 $('#tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); });
 const hashTab = location.hash.match(/tab=(\w+)/)?.[1];
-showTab((hashTab || ui.tab) === 'jobs' ? 'jobs' : 'social');
-$('#jobSourceFilter').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) { ui.jobSource = b.dataset.v; saveUi(); renderJobs(); } });
-$('#jobQueryFilter').addEventListener('click', (e) => { const b = e.target.closest('[data-q]'); if (b) { ui.jobQuery = b.dataset.q; saveUi(); renderJobs(); } });
-$('#jobSort').value = ui.jobSort;
-$('#jobSort').addEventListener('change', (e) => { ui.jobSort = e.target.value; saveUi(); renderJobs(); });
-let searchTimer;
-$('#jobSearch').addEventListener('input', (e) => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { jobSearch = e.target.value; state && renderJobs(); }, 150); });
+// An old link or saved setting may still say "jobs": that tab is gone, so it opens Videos.
+showTab((hashTab || ui.tab) === 'trends' ? 'trends' : 'social');
 
 /**
  * Posts to an action that needs the refresh password, asking for it when needed.
@@ -1046,12 +1043,10 @@ $('#ttCopy').addEventListener('click', async () => {
 $('#ttClose').addEventListener('click', () => $('#ttDialog').close());
 for (const [k, url] of Object.entries(CC_PAGES)) $(`#cc-${k}`).href = url;
 document.addEventListener('click', (e) => { if (e.target.closest('[data-ttimport]')) openImportDialog(); });
-for (const el of [$('#status'), $('#jobStatus')]) {
-  el.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-refresh]');
-    if (b) triggerRefresh(b.dataset.refresh);
-  });
-}
+$('#status').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-refresh]');
+  if (b) triggerRefresh(b.dataset.refresh);
+});
 
 $('#themeToggle').addEventListener('click', () => {
   const root = document.documentElement;

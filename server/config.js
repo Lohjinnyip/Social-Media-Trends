@@ -55,14 +55,12 @@ export const config = {
     trendsMs: minutes(env.TRENDS_REFRESH_MINUTES, 1440),
     youtubeMs: minutes(env.YOUTUBE_REFRESH_MINUTES, 30),
     searchTrendsMs: minutes(env.SEARCH_TRENDS_REFRESH_MINUTES, 10),
-    jobsMs: minutes(env.JOBS_REFRESH_MINUTES, 1440),
-    jobsFreeMs: minutes(env.JOBS_FREE_REFRESH_MINUTES, 360),
     // Manual "refresh now" for paid sources is throttled to this.
     manualSocialMinMs: 2 * 60_000,
   },
 
   apifyToken: env.APIFY_TOKEN?.trim() || '',
-  // Which social platforms the Apify token is used for (jobs use JOB_SOURCES).
+  // Which social platforms the Apify token is used for.
   apifySources: list(env.APIFY_SOURCES, 'tiktok,instagram,facebook').map((s) => s.toLowerCase()),
 
   tiktok: {
@@ -102,18 +100,6 @@ export const config = {
 
   youtube: {
     apiKey: env.YOUTUBE_API_KEY?.trim() || '',
-  },
-
-  jobs: {
-    queries: list(env.JOB_QUERIES, 'executive,software engineer,marketing'),
-    location: env.JOB_LOCATION?.trim() || 'Malaysia',
-    city: env.JOB_CITY?.trim() || '',
-    resultsPerQuery: num(env.JOB_RESULTS_PER_QUERY, 10),
-    postedWithinDays: num(env.JOB_POSTED_WITHIN_DAYS, 7),
-    sources: list(env.JOB_SOURCES, 'jobstreet,linkedin,indeed,google,careerjet'),
-    serpApiKey: env.SERPAPI_KEY?.trim() || '',
-    careerjetKey: env.CAREERJET_API_KEY?.trim() || '',
-    careerjetUserIp: env.CAREERJET_USER_IP?.trim() || '127.0.0.1',
   },
 
   newsApiKey: env.NEWSAPI_KEY?.trim() || '',

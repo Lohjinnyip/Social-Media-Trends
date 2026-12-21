@@ -1,14 +1,15 @@
 # Malaysia Social Pulse
 
-A live dashboard showing:
+A live dashboard with two tabs. **Videos** holds the trending videos and *This week*, across the full width. **Trends & News** holds the sounds, hashtags, Google searches, your watchlist and the news.
+
+It shows:
 
 - **Trending videos in Malaysia** from TikTok, Instagram (Reels) and Facebook, ranked by how fast they are gaining views.
 - **The music and sounds used** in those videos: licensed tracks and original sounds (voiceovers, SFX, remixes), how many trending videos use each one, and audio previews where TikTok provides them.
 - **YouTube's official Malaysia trending chart**, including Shorts, plus Malaysia's trending music videos. Free.
 - **Trending hashtags**: TikTok Creative Center's official Malaysia ranking, plus hashtags found in the current trending videos.
 - **Trending Google searches in Malaysia**. Free, no key.
-- **Jobs tab**: Malaysian job listings from JobStreet, LinkedIn, Indeed, Google Jobs (which also lists Maukerja, Hiredly and others) and Careerjet. The same job posted on several sites is merged into one row with a link to each site.
-- **Latest Malaysian news** from Google News MY (English and Bahasa Malaysia), Free Malaysia Today, Malay Mail, New Straits Times and Bernama.
+- **Latest Malaysian news** from Google News MY (English and Bahasa Malaysia), Free Malaysia Today, Malay Mail, New Straits Times and Bernama. Each headline shows the outlet that published it (for Google News, the outlet behind the story, e.g. The Star or Harian Metro), with a colour of its own. Chips above the list show one outlet's headlines; outlets with a single headline share an *Other outlets* chip. **By outlet** puts each outlet's latest headlines in a column of their own.
 
 All data refreshes automatically on the server and is pushed to open browsers in real time. You never need to reload the page.
 
@@ -161,11 +162,11 @@ Estimated monthly cost with the default result counts, worst case:
 - A manual "↻ refresh" on a paid source is throttled to once every 2 min. Each click costs one refresh.
 - Lower `TIKTOK_RESULTS_PER_QUERY`, the post totals above, or the number of queries.
 - Set a monthly usage limit in Apify (*Settings → Usage & Billing*) as a hard cap.
-- Use the token for fewer platforms with `APIFY_SOURCES` (for example `APIFY_SOURCES=instagram`). Job sites are switched off separately in `JOB_SOURCES`.
+- Use the token for fewer platforms with `APIFY_SOURCES` (for example `APIFY_SOURCES=instagram`).
 
 **Fixed pull days:** `SOCIAL_DAYS=mon-fri` (or `mon,wed,fri`, or `daily`) with `SOCIAL_TIME=09:00` pulls TikTok, Instagram and Facebook (whichever use Apify) once a day on those days, Malaysia time, instead of every `SOCIAL_REFRESH_MINUTES`. A server that was asleep at that time (Render's free plan sleeps when nobody visits) pulls when it next wakes, unless the next pull is under 4 hours away. A failed pull is tried again an hour later, at most 3 times. The ↻ button still pulls at any time (each click is paid for).
 
-**Instagram and Facebook on Apify's free plan ($5/month):** set `APIFY_SOURCES=instagram,facebook`, `SOCIAL_DAYS=mon-fri`, each of the four post totals to `5`, and remove `jobstreet,linkedin,indeed` from `JOB_SOURCES` (they'd use most of the $5). That's 20 posts a weekday (10 Instagram Reels, 10 Facebook posts; about 100 a week), about $0.08 a pull, $0.40 a week, under $2 a month. Refresh intervals are capped at 24 days.
+**Instagram and Facebook on Apify's free plan ($5/month):** set `APIFY_SOURCES=instagram,facebook`, `SOCIAL_DAYS=mon-fri`, and each of the four post totals to `5`. That's 20 posts a weekday (10 Instagram Reels, 10 Facebook posts; about 100 a week), about $0.08 a pull, $0.40 a week, under $2 a month. Refresh intervals are capped at 24 days.
 
 **⚙ Apify settings in the dashboard:** the **⚙ Apify** button changes the Instagram and Facebook hashtags, accounts, pages and post counts, the pull days and time, and whether Apify pulls Instagram and Facebook, without touching `.env` or Render. The page shows the estimated price per pull and per month as you type, and this month's Apify spend. Saving needs `REFRESH_PASSWORD` (or being signed in), and view-only links don't see the button. Only what you changed is saved, with the imports, so it's in the gist backup and survives Render's restarts. Everything else still comes from the env, and **Reset to defaults** goes back to it. Changes apply to the next pull; switching a platform on pulls it straight away. Each post count is capped at 50 and each list at 10. TikTok isn't in the panel (through Apify it costs about $0.50 a day, and the bookmark brings its data free); whether Apify pulls TikTok stays with `APIFY_SOURCES`. `APIFY_TOKEN` stays in the env and is never shown or stored by the dashboard.
 
@@ -174,28 +175,6 @@ Under each platform, **How each did · last 7 days** lists every hashtag and acc
 **Spending warning:** signed in as the owner, a banner shows once Apify's spend this month passes 80% of your Apify monthly limit (e.g. $4 of $5), and turns red at the limit, when Apify stops and Instagram and Facebook stop updating. It says when Apify's month starts again (Apify counts from your sign-up day, not the 1st). ✕ hides it until it gets worse or the month starts again. View-only links never see it.
 
 News is free and refreshes every **3 min** (`NEWS_REFRESH_MINUTES`).
-
-## Jobs
-
-None of LinkedIn, JobStreet, Indeed, Maukerja or Hiredly offer a public job-search API (LinkedIn and Indeed's APIs are for partners and employers only). Each site is reached a different way:
-
-| Site | How | Cost | `.env` |
-|---|---|---|---|
-| **Google Jobs**, which lists Maukerja, Hiredly, JobStreet, LinkedIn and others | SerpApi | **Free**: 250 searches/month | `SERPAPI_KEY` |
-| **Careerjet** (job aggregator, careerjet.com.my) | Official API v4 | **Free** publisher key | `CAREERJET_API_KEY` |
-| **JobStreet** | Apify `blackfalcondata/jobstreet-scraper` | $0.002/job + $0.01/search | `APIFY_TOKEN` |
-| **LinkedIn** | Apify `curious_coder/linkedin-jobs-scraper` | $0.002/job | `APIFY_TOKEN` |
-| **Indeed Malaysia** | Apify `curious_coder/indeed-scraper` | $0.0001/job | `APIFY_TOKEN` |
-
-Maukerja and Hiredly have no API and no reliable scraper, so they appear through Google Jobs (shown as "Google Jobs · Maukerja").
-
-**Settings:** `JOB_QUERIES` (one search per comma-separated entry, run on every enabled site), `JOB_CITY`, `JOB_RESULTS_PER_QUERY`, `JOB_POSTED_WITHIN_DAYS`, and `JOB_SOURCES` to turn sites on or off. With the defaults (3 searches, 10 results each, once a day), Google Jobs uses about 90 of the 250 free monthly searches, and the Apify sites cost about $0.15/day (around $4.60/month).
-
-**Get the free keys:**
-- *SerpApi:* sign up at https://serpapi.com/users/sign_up, then copy the key from https://serpapi.com/manage-api-key.
-- *Careerjet:* register as a publisher at https://www.careerjet.com/partners/register/as-publisher, then copy the API key from your publisher account. Careerjet also asks for the end user's IP address; set `CAREERJET_USER_IP` to your public IP.
-
-The Jobs tab can be opened directly at `http://localhost:3000/#tab=jobs`.
 
 ## How "trending" is calculated
 
@@ -233,7 +212,6 @@ server/
     facebook.js       Page videos via Apify, or Meta Graph API fallback
     youtube.js        YouTube Data API: Malaysia trending chart + music
     searchTrends.js   Google Trends "trending now" RSS for Malaysia
-    jobs.js           Job listings: JobStreet, LinkedIn, Indeed, Google Jobs, Careerjet
     news.js           Malaysian RSS feeds (+ optional NewsAPI)
     util.js           Normalisation + trend scoring
 public/               Dashboard (vanilla JS, no build step)

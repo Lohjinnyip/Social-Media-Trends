@@ -19,8 +19,8 @@
       </div>
     </div>
     <nav class="tabs" id="tabs" role="tablist">
-      <button data-tab="social" class="on" role="tab">Social &amp; News</button>
-      <button data-tab="jobs" role="tab">Jobs</button>
+      <button data-tab="social" class="on" role="tab">Videos</button>
+      <button data-tab="trends" role="tab">Trends &amp; News</button>
     </nav>
     <div class="top-right">
       <span id="live" class="live off"><i></i><span>Connecting…</span></span>
@@ -34,12 +34,12 @@
     </div>
   </header>
 
-  <div id="view-social" class="view">
   <section id="status" class="status-strip" aria-label="Data sources"></section>
   <div id="spendWarn" class="remind spend" role="alert" hidden></div>
   <div id="pullReminder" class="remind" role="status" hidden></div>
 
-  <main class="layout">
+  <div id="view-social" class="view">
+  <main class="layout one">
     <section class="col-main">
       <div class="panel">
         <div class="panel-head">
@@ -79,12 +79,12 @@
       </div>
     </section>
 
-    <aside class="col-side">
-      <div class="panel" id="watchPanel">
-        <div class="panel-head"><h2>👀 Watching <span class="muted" id="watchCount"></span></h2></div>
-        <div id="watchList" class="watch-list"></div>
-      </div>
+  </main>
+  </div>
 
+  <div id="view-trends" class="view" hidden>
+  <main class="trends">
+    <div class="trends-top">
       <div class="panel">
         <div class="panel-head">
           <h2>Sounds &amp; music <button type="button" class="btn sm" id="soundsCsv" title="Download this list (with the filters below) as an Excel file">⬇ Excel</button></h2>
@@ -103,55 +103,38 @@
         <div id="hashtags"></div>
       </div>
 
-      <div class="panel">
-        <div class="panel-head"><h2>Trending searches <span class="muted">· Google, Malaysia</span></h2></div>
-        <ol id="searchTrends" class="search-list"></ol>
-      </div>
+      <div class="trends-stack">
+        <div class="panel">
+          <div class="panel-head"><h2>Trending searches <span class="muted">· Google, Malaysia</span></h2></div>
+          <ol id="searchTrends" class="search-list"></ol>
+        </div>
 
-      <div class="panel news-panel">
-        <div class="panel-head">
-          <h2>Latest Malaysia news</h2>
+        <div class="panel" id="watchPanel">
+          <div class="panel-head"><h2>👀 Watching <span class="muted" id="watchCount"></span></h2></div>
+          <div id="watchList" class="watch-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel news-panel">
+      <div class="panel-head">
+        <h2>Latest Malaysia news <span class="muted" id="newsCount"></span></h2>
+        <div class="controls">
+          <div class="seg small" id="newsView" aria-label="How to show the news">
+            <button data-v="latest" class="on">Latest first</button>
+            <button data-v="outlet">By outlet</button>
+          </div>
           <div class="seg small" id="langFilter">
             <button data-v="all" class="on">All</button>
             <button data-v="en">EN</button>
             <button data-v="ms">BM</button>
           </div>
         </div>
-        <ul id="news" class="news-list"></ul>
       </div>
-    </aside>
+      <div class="chips news-outlets" id="newsOutlets" aria-label="Filter by outlet"></div>
+      <div id="news"></div>
+    </div>
   </main>
-  </div>
-
-  <div id="view-jobs" class="view" hidden>
-    <section id="jobStatus" class="status-strip" aria-label="Job sources"></section>
-    <main class="layout">
-      <section class="col-main">
-        <div class="panel">
-          <div class="panel-head">
-            <h2>Jobs in Malaysia <span class="muted" id="jobCount"></span></h2>
-            <div class="controls">
-              <input id="jobSearch" type="search" placeholder="Filter title, company, location…" aria-label="Filter jobs" />
-              <select id="jobSort" aria-label="Sort jobs">
-                <option value="newest">Newest</option>
-                <option value="salary">Salary shown first</option>
-                <option value="sites">On most sites</option>
-              </select>
-            </div>
-          </div>
-          <div class="filters">
-            <div class="seg small" id="jobSourceFilter"></div>
-            <div class="chips" id="jobQueryFilter"></div>
-          </div>
-          <div id="jobs" class="job-list"></div>
-        </div>
-      </section>
-      <aside class="col-side">
-        <div class="panel"><div class="panel-head"><h2>By site</h2></div><div id="jobBySite"></div></div>
-        <div class="panel"><div class="panel-head"><h2>Top hiring companies</h2></div><div id="jobCompanies"></div></div>
-        <div class="panel"><div class="panel-head"><h2>Top locations</h2></div><div id="jobLocations"></div></div>
-      </aside>
-    </main>
   </div>
 
   <dialog id="pwDialog" class="pw" aria-labelledby="pwLabel">

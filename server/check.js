@@ -44,26 +44,6 @@ else {
   res.ok ? ok('API key valid, Malaysia trending chart reachable') : bad(`YouTube: ${body.error?.message || res.status}`);
 }
 
-console.log('\nJobs');
-if (!config.jobs.serpApiKey) skip('SERPAPI_KEY not set (Google Jobs)');
-else {
-  // account.json is free and doesn't use a search
-  const { res, body } = await json(`https://serpapi.com/account.json?api_key=${encodeURIComponent(config.jobs.serpApiKey)}`);
-  res.ok && !body.error
-    ? ok(`SerpApi key valid: ${body.plan_searches_left ?? body.total_searches_left ?? '?'} searches left this month (${body.plan_name || 'plan'})`)
-    : bad(`SerpApi: ${body.error || res.status}`);
-}
-if (!config.jobs.careerjetKey) skip('CAREERJET_API_KEY not set');
-else {
-  const qs = new URLSearchParams({ locale_code: 'en_MY', keywords: 'executive', page_size: '1', user_ip: config.jobs.careerjetUserIp, user_agent: 'Mozilla/5.0' });
-  const { res, body } = await json(`https://search.api.careerjet.net/v4/query?${qs}`, {
-    headers: { Authorization: 'Basic ' + Buffer.from(`${config.jobs.careerjetKey}:`).toString('base64'), Referer: 'http://localhost/' },
-  });
-  res.ok && body.type !== 'ERROR' ? ok(`Careerjet key valid (${body.hits ?? '?'} Malaysian jobs for "executive")`) : bad(`Careerjet: ${body.error || res.status}`);
-}
-if (config.apifyToken) ok(`JobStreet / LinkedIn / Indeed use your APIFY_TOKEN (${config.jobs.sources.filter((s) => ['jobstreet', 'linkedin', 'indeed'].includes(s)).join(', ') || 'none enabled'})`);
-else skip('JobStreet / LinkedIn / Indeed need APIFY_TOKEN');
-
 console.log('\nTikTok import backup (GitHub Gist)');
 if (!config.importBackup.token) (config.hosted ? bad : skip)('GITHUB_TOKEN not set: imports are lost when a free host restarts');
 else {
