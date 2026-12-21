@@ -1,6 +1,7 @@
 import express from 'express';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -715,16 +716,23 @@ app.get('/api/weekly', async (_req, res) => {
 // Restricted to known media hosts so this can't be used as an open proxy.
 const MEDIA_HOSTS = ['tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokcdn-eu.com', 'ibyteimg.com', 'muscdn.com', 'tiktokv.com', 'byteoversea.com', 'cdninstagram.com', 'fbcdn.net'];
 const allowedHost = (h) => MEDIA_HOSTS.some((d) => h === d || h.endsWith(`.${d}`));
+const IG_PICTURE = /^\/(p|reel|tv)\/[\w-]+\/media\/?$/;
+const allowedMedia = (u) => allowedHost(u.hostname) || (u.hostname === 'www.instagram.com' && IG_PICTURE.test(u.pathname));
 
 app.get('/api/media', async (req, res) => {
+  // The 20 s limit is for the reply to start. A video may then stream for minutes, so the timer is
+  // cleared once headers arrive; the download stops when the viewer closes the player instead.
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 20_000);
+  res.on('close', () => { clearTimeout(timer); ac.abort(); });
   try {
     let target = new URL(String(req.query.url || ''));
     for (let hop = 0; hop < 4; hop++) {
-      if (target.protocol !== 'https:' || !allowedHost(target.hostname)) return res.status(403).end();
+      if (target.protocol !== 'https:' || !allowedMedia(target)) return res.status(403).end();
       const upstream = await fetch(target, {
         redirect: 'manual',
         headers: { 'User-Agent': 'Mozilla/5.0', ...(req.headers.range ? { Range: req.headers.range } : {}) },
-        signal: AbortSignal.timeout(20_000),
+        signal: ac.signal,
       });
       if (upstream.status >= 300 && upstream.status < 400 && upstream.headers.get('location')) {
         target = new URL(upstream.headers.get('location'), target);
@@ -737,7 +745,9 @@ app.get('/api/media', async (req, res) => {
         if (v) res.set(h, v);
       }
       res.set('Cache-Control', 'public, max-age=3600');
-      return Readable.fromWeb(upstream.body).pipe(res);
+      clearTimeout(timer);
+      // pipeline (not pipe) so a dropped or aborted download ends this one request instead of crashing the server.
+      return pipeline(Readable.fromWeb(upstream.body), res).catch(() => {});
     }
     res.status(508).end();
   } catch {

@@ -138,6 +138,7 @@ Apify charges **per result** (prices read 2026-11-22). Rates on the Free plan / 
 | TikTok trends (`automation-lab/tiktok-trends-scraper`) | $0.05 per sound run + $0.0062 per sound, $0.002 per Creative Center hashtag |
 | Instagram Reels by hashtag (`apify/instagram-hashtag-scraper`) | $0.0026 / $0.0023 |
 | Instagram Reels by account (`apify/instagram-reel-scraper`) | $0.0026 / $0.0023, plus $0.001 a run |
+| Instagram video files the hashtag search left out (`apify/instagram-scraper`, `IG_FILL_VIDEOS`) | $0.0027 / $0.0023 per Reel looked up |
 | Facebook posts by page (`apify/facebook-posts-scraper`) | $0.005 / $0.004, plus $0.001 a run and $0.002 / $0.001 for the date filter |
 | Facebook posts by hashtag (`apify/facebook-hashtag-scraper`) | $0.005 |
 

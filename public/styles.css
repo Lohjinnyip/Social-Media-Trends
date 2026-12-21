@@ -114,6 +114,8 @@ select { background: var(--panel-2); border: 1px solid var(--line); border-radiu
 .thumb { position: relative; aspect-ratio: 9 / 13; background: #000 center / cover no-repeat; display: block; }
 .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .thumb .noimg { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 34px; }
+/* A post with no picture (e.g. a text-only Facebook post) shows its text instead of a blank box. */
+.thumb .textpost { position: absolute; inset: 0; padding: 44px 14px 14px; background: var(--panel); color: var(--text); font-size: 14px; line-height: 1.45; white-space: pre-line; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 11; -webkit-box-orient: vertical; }
 .thumb::after { content: ""; position: absolute; inset: auto 0 0 0; height: 55%; background: linear-gradient(transparent, rgba(0, 0, 0, .85)); pointer-events: none; }
 .rank { position: absolute; top: 8px; left: 8px; z-index: 1; background: rgba(0, 0, 0, .65); color: #fff; font-weight: 700; font-size: 12px; padding: 3px 8px; border-radius: 999px; }
 .pbadge { position: absolute; top: 8px; right: 8px; z-index: 1; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; color: #fff; text-transform: uppercase; letter-spacing: .04em; }
@@ -262,6 +264,8 @@ dialog.vid::backdrop { background: rgba(0, 0, 0, .7); }
 dialog.vid iframe { display: block; width: 100%; border: 0; border-radius: 10px; background: #000; }
 dialog.vid iframe.tall { aspect-ratio: 9 / 16; max-height: 70vh; }
 dialog.vid iframe.wide { aspect-ratio: 16 / 9; }
+/* Facebook's post viewer (news, photo and text posts): a white card, as tall as the post needs. */
+dialog.vid iframe.post { height: min(620px, 70vh); background: #fff; }
 .vid-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; flex-wrap: wrap; }
 .vid-actions .btn[hidden] { display: none; }
 .vcard .author a { color: inherit; text-decoration: none; }

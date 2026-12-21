@@ -83,6 +83,9 @@ export const config = {
     // Instagram accounts (usernames or profile links) whose newest Reels are pulled too.
     pages: list(env.IG_PAGES, ''),
     pagePosts: num(env.IG_PAGE_POSTS, 10),
+    // Look up the video file of Reels the hashtag search returned without one, so they play in the dashboard
+    // (apify/instagram-scraper, $0.0027 per Reel looked up).
+    fillVideos: bool(env.IG_FILL_VIDEOS, true),
     graphToken: env.IG_GRAPH_TOKEN?.trim() || '',
     graphUserId: env.IG_BUSINESS_USER_ID?.trim() || '',
   },

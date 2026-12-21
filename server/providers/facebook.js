@@ -22,30 +22,50 @@ export const facebookStatus = () => {
   };
 };
 
+// Only a text link counts as a picture or video link (some fields hold an object instead).
+const link = (obj, ...paths) => {
+  for (const p of paths) {
+    const v = pick(obj, p);
+    if (typeof v === 'string' && /^https?:\/\//.test(v)) return v;
+  }
+  return null;
+};
+// The video file itself, for playing inside the dashboard. Page posts keep it under media[0];
+// hashtag results (a different layout) at the top level.
+const fbVideoFile = (it) => {
+  const media = (it.media || it.attachments || [])[0] || {};
+  const paths = ['videoDeliveryLegacyFields.browser_native_hd_url', 'videoDeliveryLegacyFields.browser_native_sd_url', 'playable_url_quality_hd', 'playable_url', 'videoUrl'];
+  return link(media, ...paths) || link(it, ...paths);
+};
+
 function isVideoPost(it) {
   const media = it.media || it.attachments || [];
   return (
     it.isVideo ||
     toNum(pick(it, 'viewsCount', 'videoViewCount', 'playCount')) > 0 ||
-    /\/(videos|reel|watch)\//.test(String(pick(it, 'url', 'topLevelUrl') || '')) ||
+    !!fbVideoFile(it) ||
+    /\/(videos|reel|watch)\//.test(String(pick(it, 'url', 'topLevelUrl', 'permalink_url') || '')) ||
     media.some((m) => /video/i.test(m.__typename || m.type || '') || m.videoUrl || m.playable_url)
   );
 }
 
-function normalizeApify(it) {
+export function normalizeApify(it) {
   // Page posts list pictures in `media`; hashtag posts in `attachments`.
   const media = (it.media || it.attachments || [])[0] || {};
   const text = pick(it, 'text', 'message', 'postText') || '';
   return scoreVideo({
     id: `fb_${pick(it, 'postId', 'id', 'url')}`,
     platform: 'facebook',
-    url: pick(it, 'url', 'topLevelUrl', 'facebookUrl'),
+    // Hashtag results have no `url`, only `permalink_url`.
+    url: link(it, 'url', 'topLevelUrl', 'permalink_url', 'facebookUrl'),
     caption: text,
-    author: { handle: pick(it, 'pageName', 'user.name'), name: pick(it, 'pageName', 'user.name'), avatar: pick(it, 'user.profilePic') },
-    thumbnail: pick(media, 'thumbnail', 'photo_image.uri', 'image.uri', 'thumbnailImage.uri') || pick(it, 'thumbnail', 'image'),
+    author: { handle: pick(it, 'pageName', 'user.name', 'video_owner.name'), name: pick(it, 'pageName', 'user.name', 'video_owner.name'), avatar: link(it, 'user.profilePic') },
+    thumbnail: link(media, 'thumbnail', 'photo_image.uri', 'image.uri', 'thumbnailImage.uri')
+      || link(it, 'thumbnail', 'image.uri', 'preferred_thumbnail.image.uri', 'image'),
+    videoUrl: fbVideoFile(it),
     postedAt: toIso(pick(it, 'time', 'timestamp', 'date')),
     stats: {
-      views: toNum(pick(it, 'viewsCount', 'videoViewCount', 'playCount')),
+      views: toNum(pick(it, 'viewsCount', 'videoViewCount', 'playCount', 'play_count')),
       likes: toNum(pick(it, 'likes', 'reactionsCount', 'likesCount', 'topReactionsCount')),
       // Hashtag posts have `comments` as a list of comments and the count in `commentsCount`.
       comments: toNum(Array.isArray(it.comments) ? it.commentsCount ?? it.comments.length : pick(it, 'comments', 'commentsCount')),

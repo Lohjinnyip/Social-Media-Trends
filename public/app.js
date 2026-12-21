@@ -8,10 +8,18 @@ const MEDIA_HOSTS = ['tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokcdn-eu.com', 'i
 function media(url) {
   if (!url) return '';
   try {
-    const h = new URL(url).hostname;
-    return MEDIA_HOSTS.some((d) => h === d || h.endsWith('.' + d)) ? `/api/media?url=${encodeURIComponent(url)}` : url;
+    const u = new URL(url);
+    const h = u.hostname;
+    const isIgPicture = h === 'www.instagram.com' && /^\/(p|reel|tv)\/[\w-]+\/media\/?$/.test(u.pathname);
+    return isIgPicture || MEDIA_HOSTS.some((d) => h === d || h.endsWith('.' + d)) ? `/api/media?url=${encodeURIComponent(url)}` : url;
   } catch { return ''; }
 }
+// Instagram post code from its link, e.g. instagram.com/p/DhGTdRXTZN_/ → DhGTdRXTZN_
+const igCode = (v) => v.platform === 'instagram' && String(v.url || '').match(/instagram\.com\/(?:p|reel|tv)\/([\w-]+)/)?.[1];
+// A picture link that doesn't expire, for Reels saved without one (or whose saved one has expired).
+const igPicture = (v) => (igCode(v) ? `https://www.instagram.com/p/${igCode(v)}/media/?size=l` : '');
+// A video file the dashboard can play itself (TikTok One imports and Instagram Reels).
+const directVideo = (v) => (['tiktok', 'instagram', 'facebook'].includes(v.platform) && v.videoUrl ? v.videoUrl : '');
 
 function ago(iso) {
   if (!iso) return '';
@@ -62,6 +70,8 @@ function statusChip(k) {
   const s = state.sources[k];
   const prov = state.providers[k === 'tiktokTrends' ? 'tiktok' : k];
   if (!s) return '';
+  // TikTok comes from the free TikTok One / Creative Center import, not Apify, so don't prompt to connect it.
+  if (!s.enabled && (k === 'tiktok' || k === 'tiktokTrends')) return '';
   if (!s.enabled) {
     return `<div class="src off" title="${esc(prov?.hint || '')}"><span class="dot"></span><b>${LABEL[k]}</b><span class="meta">not connected</span></div>`;
   }
@@ -214,6 +224,13 @@ function embedOf(v) {
   if (tt) return { src: `https://www.tiktok.com/player/v1/${tt[1]}?autoplay=1&music_info=1&description=1&rel=0`, tall: true };
   const yt = v.platform === 'youtube' && String(v.id).match(/^yt_([\w-]{6,})$/);
   if (yt) return { src: `https://www.youtube-nocookie.com/embed/${yt[1]}?autoplay=1&rel=0`, tall: !!v.isShort };
+  const ig = igCode(v);
+  if (ig) return { src: `https://www.instagram.com/p/${ig}/embed/`, tall: true };
+  // Facebook's own players: the video player for videos and reels, the post viewer for news, photo and text posts.
+  if (v.platform === 'facebook' && /^https:\/\/(www|m|web)\.facebook\.com\//.test(v.url || '')) {
+    if (v.isVideo) return { src: `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(v.url)}&show_text=false&autoplay=true`, tall: /\/reel\//.test(v.url) };
+    return { src: `https://www.facebook.com/plugins/post.php?href=${encodeURIComponent(v.url)}&show_text=true&width=350`, post: true };
+  }
   return null;
 }
 function creatorUrl(v) {
@@ -227,8 +244,8 @@ function openVideo(v) {
   const e = embedOf(v);
   const dlg = $('#vidDialog');
   const who = v.author?.name || v.author?.handle || '';
-  $('#vidFrame').className = !e || e.tall ? 'tall' : 'wide';
-  playIn(v.platform === 'tiktok' && v.videoUrl ? media(v.videoUrl) : '', e, v.platform === 'tiktok' && v.fromCreativeCenter);
+  $('#vidFrame').className = e?.post ? 'post' : !e || e.tall ? 'tall' : 'wide';
+  playIn(media(directVideo(v)), e, v.platform === 'tiktok' && v.fromCreativeCenter, PLATFORM_NAMES[v.platform]);
   $('#vidTitle').textContent = who ? `${who}${v.author?.handle && v.author.handle !== who ? ` · @${v.author.handle}` : ''}` : PLATFORM_NAMES[v.platform];
   const st = v.stats || {};
   $('#vidStats').textContent = [st.views && `▶ ${fmt(st.views)} views`, st.likes && `♥ ${fmt(st.likes)}`, st.comments && `💬 ${fmt(st.comments)}`, st.shares && `↗ ${fmt(st.shares)}`].filter(Boolean).join(' · ');
@@ -242,7 +259,7 @@ function openVideo(v) {
 }
 // Imported TikTok One videos come with a link to the video file, played here directly (through /api/media).
 // TikTok's own embed player is the fallback: it refuses some browsers, and the file link expires after about a day.
-function playIn(direct, e, imported) {
+function playIn(direct, e, imported, platform = 'TikTok') {
   const vid = $('#vidVideo');
   const frame = $('#vidFrame');
   const note = (text) => { $('#vidNote').textContent = text; $('#vidNote').hidden = !text; };
@@ -263,7 +280,7 @@ function playIn(direct, e, imported) {
   vid.hidden = false;
   vid.onerror = () => {
     vid.onerror = null;
-    note(e ? "The saved video link has expired, so this is TikTok's own player. Pull the list again to play it here." : 'The saved video link has expired. Use "Open on TikTok".');
+    note(e ? `The saved video link has expired, so this is ${platform}'s own player. Pull again to play it here.` : `The saved video link has expired. Use "Open on ${platform}".`);
     embed();
   };
   vid.src = direct;
@@ -389,7 +406,7 @@ document.addEventListener('click', (e) => {
   // Ctrl/Shift/middle-click still opens the platform in a new tab.
   if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
   const v = PLATFORMS.flatMap((p) => state.videos?.[p] || []).find((x) => x.id === a.dataset.play);
-  if (!v || !(embedOf(v) || (v.platform === 'tiktok' && v.videoUrl))) return;
+  if (!v || !(embedOf(v) || directVideo(v))) return;
   e.preventDefault();
   openVideo(v);
 });
@@ -399,11 +416,12 @@ function videoCard(v, i) {
   const soundHtml = s
     ? `<a class="soundchip ${s.original ? 'original' : ''}" href="${esc(s.url || v.url)}" target="_blank" rel="noopener" title="${esc(s.title)}${s.author ? ' · ' + esc(s.author) : ''}">${s.original ? '🎙' : '♪'} <span>${esc(s.title)}${s.author ? ' · ' + esc(s.author) : ''}</span></a>`
     : '';
-  const thumb = media(v.thumbnail);
+  const thumb = media(v.thumbnail) || media(igPicture(v));
+  const thumbFallback = v.thumbnailFallback || (v.thumbnail && igPicture(v) !== v.thumbnail ? igPicture(v) : '');
   return `<article class="vcard">
-    <a class="thumb" href="${esc(v.url)}" target="_blank" rel="noopener"${embedOf(v) || (v.platform === 'tiktok' && v.videoUrl) ? ` data-play="${esc(v.id)}" title="Play here (Ctrl+click opens ${PLATFORM_NAMES[v.platform]})"` : ''}>
-      ${thumb ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(thumb)}" data-fb="${esc(media(v.thumbnailFallback))}" alt="" onerror="if (this.dataset.fb) { this.src = this.dataset.fb; this.dataset.fb = ''; } else this.remove()">` : ''}
-      <span class="noimg">▶</span>
+    <a class="thumb" href="${esc(v.url)}" target="_blank" rel="noopener"${embedOf(v) || directVideo(v) ? ` data-play="${esc(v.id)}" title="Play here (Ctrl+click opens ${PLATFORM_NAMES[v.platform]})"` : ''}>
+      ${thumb ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(thumb)}" data-fb="${esc(media(thumbFallback))}" alt="" onerror="if (this.dataset.fb) { this.src = this.dataset.fb; this.dataset.fb = ''; } else this.remove()">` : ''}
+      ${!thumb && v.caption ? `<span class="textpost">${esc(v.caption.slice(0, 400))}</span>` : '<span class="noimg">▶</span>'}
       <span class="rank">#${i + 1}</span>
       <span class="pbadge ${v.platform}">${{ instagram: 'IG', facebook: 'FB', youtube: v.isShort ? 'YT Shorts' : 'YouTube', tiktok: 'TikTok' }[v.platform]}</span>
       <div class="overlay-stats">
@@ -455,7 +473,7 @@ function renderVideos() {
     const platforms = ui.platform === 'all' ? PLATFORMS : [ui.platform];
     const running = platforms.some((k) => state.sources[k].running);
     const errors = platforms.map((k) => state.sources[k].error && `${LABEL[k]}: ${state.sources[k].error}`).filter(Boolean);
-    const notConn = platforms.filter((k) => !state.providers[k].connected).map((k) => `${LABEL[k]}: ${state.providers[k].hint}`);
+    const notConn = platforms.filter((k) => k !== 'tiktok' && !state.providers[k].connected).map((k) => `${LABEL[k]}: ${state.providers[k].hint}`);
     if (running) return ($('#videos').innerHTML = Array(8).fill('<div class="skeleton"></div>').join(''));
     return ($('#videos').innerHTML = `<div class="empty" style="grid-column:1/-1">No videos yet.<br>${[...errors, ...notConn].map(esc).join('<br>')}</div>`);
   }

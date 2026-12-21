@@ -5,13 +5,13 @@ import { config, apifyFor, perItem } from './config.js';
 const P = {
   free: {
     ttResult: 0.0037, ttAddon: 0.0013, start: 0.001,
-    igResult: 0.0026, igReel: 0.0026, fbPost: 0.005, fbFilter: 0.002, fbHashtag: 0.005,
+    igResult: 0.0026, igReel: 0.0026, igPost: 0.0027, fbPost: 0.005, fbFilter: 0.002, fbHashtag: 0.005,
     trendsStart: 0.05, trendsExplore: 0.0062, trendsCC: 0.002,
     jsJob: 0.002, jsStart: 0.01, liJob: 0.002, inJob: 0.0001,
   },
   starter: {
     ttResult: 0.003, ttAddon: 0.001, start: 0.001,
-    igResult: 0.0023, igReel: 0.0023, fbPost: 0.004, fbFilter: 0.001, fbHashtag: 0.005,
+    igResult: 0.0023, igReel: 0.0023, igPost: 0.0023, fbPost: 0.004, fbFilter: 0.001, fbHashtag: 0.005,
     trendsStart: 0.05, trendsExplore: 0.0062, trendsCC: 0.002,
     jsJob: 0.002, jsStart: 0.01, liJob: 0.002, inJob: 0.0001,
   },
@@ -33,7 +33,7 @@ export function estimateCost(plan = 'free') {
   const perRun = {
     tiktok: apifyFor('tiktok') ? ttResults * (p.ttResult + ttAddons * p.ttAddon) + p.start : 0,
     instagram: apifyFor('instagram')
-      ? count(instagram.hashtagPosts, instagram.hashtags) * p.igResult
+      ? count(instagram.hashtagPosts, instagram.hashtags) * (p.igResult + (instagram.fillVideos ? p.igPost : 0))
         + (instagram.pages.length ? count(instagram.pagePosts, instagram.pages) * p.igReel + p.start : 0)
       : 0,
     facebook: apifyFor('facebook')

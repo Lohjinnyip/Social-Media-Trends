@@ -5,6 +5,8 @@ import { pick, toNum, toIso, scoreVideo, dedupe, hashtagsFrom } from './util.js'
 const ACTOR = 'apify/instagram-hashtag-scraper';
 // Newest Reels of chosen accounts (IG_PAGES).
 const PAGE_ACTOR = 'apify/instagram-reel-scraper';
+// Looks up single posts by link; used to fill in video files the hashtag search left out.
+const POST_ACTOR = 'apify/instagram-scraper';
 const GRAPH = 'https://graph.facebook.com/v21.0';
 
 const useGraph = () => !apifyFor('instagram') && config.instagram.graphToken && config.instagram.graphUserId;
@@ -22,7 +24,9 @@ export const instagramStatus = () => {
   };
 };
 
-function normalizeApify(it) {
+const igPicture = (code) => (code ? `https://www.instagram.com/p/${code}/media/?size=l` : null);
+
+export function normalizeApify(it) {
   const music = it.musicInfo || it.clipsMusicAttributionInfo || {};
   const original = !!pick(music, 'uses_original_audio', 'usesOriginalAudio');
   return scoreVideo({
@@ -31,7 +35,11 @@ function normalizeApify(it) {
     url: pick(it, 'url') || (it.shortCode ? `https://www.instagram.com/reel/${it.shortCode}/` : null),
     caption: it.caption || '',
     author: { handle: pick(it, 'ownerUsername'), name: pick(it, 'ownerFullName', 'ownerUsername') },
-    thumbnail: pick(it, 'displayUrl', 'thumbnailUrl', 'images.0'),
+    // Apify leaves displayUrl/videoUrl out for some posts. instagram.com/p/<code>/media/ redirects to the
+    // post's picture and doesn't expire, so it fills the gap (and replaces an expired displayUrl).
+    thumbnail: pick(it, 'displayUrl', 'thumbnailUrl', 'images.0') || igPicture(it.shortCode),
+    thumbnailFallback: pick(it, 'displayUrl', 'thumbnailUrl', 'images.0') ? igPicture(it.shortCode) : null,
+    videoUrl: pick(it, 'videoUrl') || null,
     durationSec: toNum(it.videoDuration),
     postedAt: toIso(it.timestamp),
     stats: {
@@ -91,6 +99,36 @@ async function fetchViaGraph() {
   return out;
 }
 
+/**
+ * Instagram's hashtag search leaves the video file (and sometimes the picture) out of some Reels, which then
+ * can't play in the dashboard. Look those posts up one by one and copy the file in. A failure here only
+ * means those Reels use Instagram's own player, so it is reported, not thrown.
+ */
+async function fillVideoFiles(videos, partialErrors) {
+  const code = (v) => String(v.url || '').match(/instagram\.com\/(?:p|reel|tv)\/([\w-]+)/)?.[1];
+  const missing = dedupe(videos).filter((v) => !v.videoUrl && code(v));
+  if (!missing.length) return;
+  try {
+    const items = await runActor(
+      POST_ACTOR,
+      { directUrls: missing.map((v) => `https://www.instagram.com/p/${code(v)}/`), resultsType: 'posts', resultsLimit: 1, addParentData: false },
+      { paidItems: missing.length },
+    );
+    const found = new Map(items.filter((i) => !i.error && i.shortCode).map((i) => [i.shortCode, i]));
+    for (const v of videos) {
+      const it = !v.videoUrl && found.get(code(v));
+      if (!it) continue;
+      v.videoUrl = pick(it, 'videoUrl') || null;
+      if (it.displayUrl) {
+        v.thumbnailFallback = v.thumbnail;
+        v.thumbnail = it.displayUrl;
+      }
+    }
+  } catch (e) {
+    partialErrors.push(`video files: ${e.message}`);
+  }
+}
+
 export async function fetchInstagramVideos() {
   let videos;
   const partialErrors = [];
@@ -109,6 +147,7 @@ export async function fetchInstagramVideos() {
     videos = items
       .filter((i) => !i.error && (i.type === 'Video' || i.videoUrl || i.productType === 'clips' || i.videoPlayCount))
       .map(normalizeApify);
+    if (config.instagram.fillVideos) await fillVideoFiles(videos, partialErrors);
   } else if (useGraph()) {
     videos = await fetchViaGraph();
   } else {
