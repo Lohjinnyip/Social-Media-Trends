@@ -34,7 +34,8 @@ function until(iso) {
   const s = Math.max(0, (Date.parse(iso) - Date.now()) / 1000);
   if (s < 60) return `${Math.ceil(s)}s`;
   if (s < 3600) return `${Math.ceil(s / 60)}m`;
-  return `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m`;
+  const m = Math.round(s / 60);
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
 // ── State ────────────────────────────────────────────────────────────
