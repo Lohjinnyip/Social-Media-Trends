@@ -870,12 +870,13 @@ function showTab(tab) {
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   $('#view-social').hidden = tab !== 'social';
   $('#view-trends').hidden = tab !== 'trends';
+  $('#view-watch').hidden = tab !== 'watch';
   history.replaceState(null, '', `#tab=${tab}`);
 }
 $('#tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); });
 const hashTab = location.hash.match(/tab=(\w+)/)?.[1];
 // An old link or saved setting may still say "jobs": that tab is gone, so it opens Videos.
-showTab((hashTab || ui.tab) === 'trends' ? 'trends' : 'social');
+showTab(['trends', 'watch'].includes(hashTab || ui.tab) ? hashTab || ui.tab : 'social');
 
 /**
  * Posts to an action that needs the refresh password, asking for it when needed.
@@ -1425,12 +1426,16 @@ function watchNotes() {
 function renderWatch() {
   const list = state.watch || [];
   $('#watchCount').textContent = list.length ? `· ${list.length}` : '';
-  // A view-only visitor sees the owner's pins, but not the how-to for pinning.
-  $('#watchPanel').hidden = !list.length && role === 'viewer';
+  $('#watchTabCount').textContent = list.length || '';
+  // A view-only visitor sees the owner's pins, but not the how-to for pinning (nor the tab, while nothing is pinned).
+  $('#watchTab').hidden = !list.length && role === 'viewer';
+  if ($('#watchTab').hidden && ui.tab === 'watch') showTab('social');
+  const how = `• <b>Hashtag or topic:</b> click its name in <i>Trends &amp; News → Trending hashtags</i> or <i>Videos → This week</i> (or 📈 next to a hashtag in a video), then <b>☆ Watch</b>.<br>
+      • <b>Sound:</b> press <b>☆</b> in its row under <i>Trends &amp; News → Sounds &amp; music</i>.`;
+  $('#watchHow').hidden = !list.length || role === 'viewer';
+  $('#watchHow').innerHTML = `To pin more:<br>${how}`;
   if (!list.length) {
-    $('#watchList').innerHTML = `<p class="muted watch-empty">Nothing pinned yet. To follow something day by day:<br>
-      • <b>Hashtag or topic:</b> click its name in <i>Trending hashtags</i> or <i>This week</i> (or 📈 next to a hashtag in a video), then <b>☆ Watch</b>.<br>
-      • <b>Sound:</b> press <b>☆</b> in its row under <i>Sounds &amp; music</i>.</p>`;
+    $('#watchList').innerHTML = `<p class="muted watch-empty">Nothing pinned yet. To follow something day by day:<br>${how}</p>`;
     return;
   }
   $('#watchList').innerHTML = list.map((w) => {

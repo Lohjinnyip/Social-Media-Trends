@@ -21,6 +21,7 @@
     <nav class="tabs" id="tabs" role="tablist">
       <button data-tab="social" class="on" role="tab">Videos</button>
       <button data-tab="trends" role="tab">Trends &amp; News</button>
+      <button data-tab="watch" role="tab" id="watchTab">👀 Watching <span class="tab-count" id="watchTabCount"></span></button>
     </nav>
     <div class="top-right">
       <span id="live" class="live off"><i></i><span>Connecting…</span></span>
@@ -103,16 +104,9 @@
         <div id="hashtags"></div>
       </div>
 
-      <div class="trends-stack">
-        <div class="panel">
-          <div class="panel-head"><h2>Trending searches <span class="muted">· Google, Malaysia</span></h2></div>
-          <ol id="searchTrends" class="search-list"></ol>
-        </div>
-
-        <div class="panel" id="watchPanel">
-          <div class="panel-head"><h2>👀 Watching <span class="muted" id="watchCount"></span></h2></div>
-          <div id="watchList" class="watch-list"></div>
-        </div>
+      <div class="panel">
+        <div class="panel-head"><h2>Trending searches <span class="muted">· Google, Malaysia</span></h2></div>
+        <ol id="searchTrends" class="search-list"></ol>
       </div>
     </div>
 
@@ -133,6 +127,16 @@
       </div>
       <div class="chips news-outlets" id="newsOutlets" aria-label="Filter by outlet"></div>
       <div id="news"></div>
+    </div>
+  </main>
+  </div>
+
+  <div id="view-watch" class="view" hidden>
+  <main class="trends">
+    <div class="panel" id="watchPanel">
+      <div class="panel-head"><h2>👀 Watching <span class="muted" id="watchCount"></span></h2></div>
+      <div id="watchList" class="watch-list"></div>
+      <p class="muted watch-empty watch-how" id="watchHow" hidden></p>
     </div>
   </main>
   </div>

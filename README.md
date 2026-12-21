@@ -1,6 +1,6 @@
 # Malaysia Social Pulse
 
-A live dashboard with two tabs. **Videos** holds the trending videos and *This week*, across the full width. **Trends & News** holds the sounds, hashtags, Google searches, your watchlist and the news.
+A live dashboard with three tabs. **Videos** holds the trending videos and *This week*, across the full width. **Trends & News** holds the sounds, hashtags and Google searches side by side (the same height, each list scrolling inside), with the news under them. **👀 Watching** holds what you pinned with ☆, with a count on the tab.
 
 It shows:
 
