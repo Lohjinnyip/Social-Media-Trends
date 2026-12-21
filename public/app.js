@@ -47,6 +47,21 @@ function until(iso) {
 
 // ── State ────────────────────────────────────────────────────────────
 let state = null;
+/**
+ * An index of a list (by name, key, …), built once and reused until the list is replaced. Each update from the server
+ * replaces the lists; setWatch only adds to or swaps entries of a new list before drawing, so its length tells.
+ * With 500 saved videos and their 900 or so hashtags, looking each one up in the lists made every click on the
+ * Watching tab take seconds on a phone.
+ */
+const lookups = new WeakMap();
+function lookup(list, build) {
+  let byBuild = lookups.get(list);
+  if (!byBuild) lookups.set(list, (byBuild = new Map()));
+  let c = byBuild.get(build);
+  if (!c || c.n !== list.length) byBuild.set(build, (c = { n: list.length, value: build(list) }));
+  return c.value;
+}
+const NONE = [];
 const ui = { platform: 'all', sort: 'score', ttTag: '', soundKind: 'all', soundPlatform: 'all', tagPlatform: 'all', tagMove: 'all', lang: 'all', tab: 'social', newsView: 'latest', newsOutlet: 'all', watchPlatform: 'all', watchGroup: 'video' };
 const seenNews = new Set();
 let firstNewsLoad = true;
@@ -420,11 +435,12 @@ document.addEventListener('click', (e) => {
 });
 
 /** A video by id: in the current lists, else its saved copy (Watching tab). */
-const liveVideo = (id) => PLATFORMS.flatMap((p) => state.videos?.[p] || []).find((x) => x.id === id);
+const byId = (list) => new Map(list.map((x) => [x.id, x]).reverse());
+const liveVideo = (id) => { for (const p of PLATFORMS) { const v = lookup(state.videos?.[p] || NONE, byId).get(id); if (v) return v; } };
 function findVideo(id) {
   const live = liveVideo(id);
   if (live) return live;
-  const w = (state.watch || []).find((x) => x.kind === 'video' && x.key === id);
+  const w = savedVideo(id);
   return w?.video ? { ...w.video, id: w.key, stats: w.video.stats || {} } : null;
 }
 /** A video card. `saved` is its entry in the watchlist when drawn in the Watching tab ({ at, live }). */
@@ -1388,23 +1404,33 @@ $('#logoutBtn').addEventListener('click', async () => {
 
 // ── Watchlist: hashtags, topics and sounds pinned with ☆ (saved on the server, shared by everyone signed in) ──
 const watchKey = (kind, key) => `${kind}:${kind === 'tag' ? String(key).toLowerCase().replace(/^#/, '') : key}`;
-const watching = (kind, key) => (state?.watch || []).some((w) => watchKey(w.kind, w.key) === watchKey(kind, key));
+const watchKeys = (list) => new Set(list.map((w) => watchKey(w.kind, w.key)));
+const watching = (kind, key) => lookup(state?.watch || NONE, watchKeys).has(watchKey(kind, key));
 /** How a pinned item is written: "#tA" (as first pinned, not the lowercase key) or the sound's title. */
 const watchName = (w) => (w.kind === 'tag' ? (String(w.label || '').startsWith('#') ? w.label : `#${w.label || w.key}`) : w.label || w.key);
 
 /** An item's place within its own tag's list (the order the dashboard shows), for each list it's on. */
 function placesOf(type, name) {
-  const n = String(name).toLowerCase();
-  const list = state.trends?.[type] || [];
-  const out = [];
+  return lookup(state.trends?.[type] || NONE, placesByName).get(String(name).toLowerCase()) || NONE;
+}
+/** Every item's places, by lowercase name. */
+function placesByName(list) {
+  const out = new Map();
   const seen = new Map();
   for (const h of list) {
     const tag = h.tag || '';
     seen.set(tag, (seen.get(tag) || 0) + 1);
-    if ((h.name || '').toLowerCase() === n) out.push({ tag, place: seen.get(tag), move: h.move, item: h });
+    const n = (h.name || '').toLowerCase();
+    if (!out.has(n)) out.set(n, []);
+    out.get(n).push({ tag, place: seen.get(tag), move: h.move, item: h });
   }
   return out;
 }
+// The dashboard's hashtags by name and sounds by key (the sounds' place is their index).
+const byName = (list) => new Map(list.map((h) => [h.name, h]).reverse());
+const indexByKey = (list) => new Map(list.map((s, i) => [s.key, i]).reverse());
+const hashtagNamed = (name) => lookup(state.hashtags || NONE, byName).get(name);
+const soundIndex = (key) => lookup(state.sounds || NONE, indexByKey).get(key) ?? -1;
 const LIST_NAMES = { hashtags: 'Hashtags', topics: 'Topics', songs: 'Music library' };
 const tagName = (type, tag) => `${LIST_NAMES[type]}${tag ? ` · ${tag}` : ''}`;
 const placeText = (p) => `#${p.place}${p.move === 'new' ? ' NEW' : p.move > 0 ? ` ▲${p.move}` : p.move < 0 ? ` ▼${-p.move}` : ''}`;
@@ -1415,10 +1441,10 @@ function watchStatus(w) {
   if (w.kind === 'video') return lines;
   if (w.kind === 'tag') {
     for (const type of ['hashtags', 'topics']) for (const p of placesOf(type, w.key)) lines.push({ text: `${tagName(type, p.tag)} ${placeText(p)}`, move: p.move });
-    const d = (state.hashtags || []).find((h) => h.name === w.key);
+    const d = hashtagNamed(w.key);
     if (d) lines.push({ text: `In ${d.videos} video${d.videos === 1 ? '' : 's'}` });
   } else {
-    const i = (state.sounds || []).findIndex((s) => s.key === w.key);
+    const i = soundIndex(w.key);
     const s = state.sounds?.[i];
     if (s) {
       lines.push({ text: [`Sounds #${i + 1}`, s.trendRank && `${s.creativeCenter ? 'TT' : 'MY'} #${s.trendRank}`, s.ytRank && `YT #${s.ytRank}`, s.videos && `${s.videos} videos`].filter(Boolean).join(' · ') });
@@ -1443,18 +1469,19 @@ function watchNotes() {
 }
 
 /** The saved video a hashtag or sound was followed for, by its key. */
-const savedVideo = (key) => (state.watch || []).find((w) => w.kind === 'video' && w.key === key);
+const savedByKey = (list) => new Map(list.filter((w) => w.kind === 'video').map((w) => [w.key, w]).reverse());
+const savedVideo = (key) => lookup(state.watch || NONE, savedByKey).get(key);
 const savedVideoName = (w) => w?.video?.author?.name || w?.video?.author?.handle || w?.label || 'a saved video';
 /** The platforms a pin belongs to, for the Watching tab's platform buttons. */
 function pinPlatforms(w) {
   if (w.kind === 'video') return [w.video?.platform];
   const out = new Set((w.via || []).map((k) => savedVideo(k)?.video?.platform).filter(Boolean));
   if (w.kind === 'tag') {
-    for (const p of (state.hashtags || []).find((h) => h.name === w.key)?.platforms || []) out.add(p);
+    for (const p of hashtagNamed(w.key)?.platforms || []) out.add(p);
     // TikTok's hashtag and topic lists.
     if (!out.size || placesOf('hashtags', w.key).length || placesOf('topics', w.key).length) out.add('tiktok');
   } else {
-    for (const p of (state.sounds || []).find((s) => s.key === w.key)?.platforms || []) out.add(p);
+    for (const p of state.sounds?.[soundIndex(w.key)]?.platforms || []) out.add(p);
     if (!out.size) out.add(String(w.key).startsWith('youtube:') ? 'youtube' : 'tiktok');
   }
   return [...out];
@@ -1462,8 +1489,10 @@ function pinPlatforms(w) {
 function renderWatch() {
   const all = state.watch || [];
   const p = ui.watchPlatform;
-  const onP = (w) => p === 'all' || pinPlatforms(w).includes(p);
-  platformSeg($('#watchPlatform'), 'watchPlatform', Object.fromEntries(['all', ...PLATFORMS].map((x) => [x, all.filter((w) => x === 'all' || pinPlatforms(w).includes(x)).length])), 'saved or followed');
+  // Each one's platforms, worked out once.
+  const plats = new Map(all.map((w) => [w, pinPlatforms(w)]));
+  const onP = (w) => p === 'all' || plats.get(w).includes(p);
+  platformSeg($('#watchPlatform'), 'watchPlatform', Object.fromEntries(['all', ...PLATFORMS].map((x) => [x, x === 'all' ? all.length : all.filter((w) => plats.get(w).includes(x)).length])), 'saved or followed');
   const pName = p === 'all' ? '' : `${PLATFORM_NAMES[p]} `;
   const savedAll = all.filter((w) => w.kind === 'video' && w.video);
   const listAll = all.filter((w) => w.kind !== 'video');
@@ -1518,8 +1547,11 @@ function pinRow(w, viaNote, fromVideo) {
 const pinOrder = (a, b) => (a.kind === b.kind ? watchName(a).localeCompare(watchName(b)) : a.kind === 'sound' ? -1 : 1);
 /** By video: a box for each saved video (newest saved first) with its sound and hashtags, then what was pinned by hand. */
 function watchByVideo(list, saved) {
+  // Each saved video's hashtags and sound, in one pass.
+  const forVideo = new Map();
+  for (const w of list) for (const k of w.via || []) forVideo.set(k, [...(forVideo.get(k) || []), w]);
   const boxes = saved.map((v) => {
-    const pins = list.filter((w) => w.via?.includes(v.key)).sort(pinOrder);
+    const pins = (forVideo.get(v.key) || []).sort(pinOrder);
     if (!pins.length) return '';
     const vid = v.video;
     const cap = (vid.caption || '').replace(/\s+/g, ' ').slice(0, 70);
@@ -1532,7 +1564,7 @@ function watchByVideo(list, saved) {
     </section>`;
   }).join('');
   const mine = list.filter((w) => !w.via?.length).sort(pinOrder);
-  const empty = saved.filter((v) => !list.some((w) => w.via?.includes(v.key))).length;
+  const empty = saved.filter((v) => !forVideo.has(v.key)).length;
   return boxes
     + (mine.length ? `<section class="wgroup"><div class="whead"><b>✋ Pinned by you</b></div>${mine.map((w) => pinRow(w, 'others')).join('')}</section>` : '')
     + (empty ? `<p class="muted watch-empty">${empty} saved video${empty === 1 ? ' has' : 's have'} no hashtags or sound to follow.</p>` : '');

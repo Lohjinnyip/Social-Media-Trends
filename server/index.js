@@ -680,12 +680,18 @@ app.delete('/api/import/tiktok/:type', requireRefreshPassword, async (req, res) 
 // Pin or unpin a hashtag/topic (kind 'tag', key = its name) or a sound (kind 'sound', key = the dashboard's sound key;
 // hist = its key in the TikTok song lists, for movement and history), or save a video (kind 'video', key = its id,
 // video = a copy of the card, so it stays after the video drops out of the trending lists).
+// Pinned by hand and followed because of saved videos count separately, so saved videos never use up the room
+// for hand pins (500 saves × 5 hashtags and a sound would fill 200 at about 35 saves).
 const MAX_WATCH = 200;
+const MAX_FOLLOWS = 1000;
 const MAX_SAVED_VIDEOS = 500;
+const byHand = (w) => w.kind !== 'video' && !w.via;
+const followed = (w) => w.kind !== 'video' && !!w.via;
 const KINDS = ['tag', 'sound', 'video'];
 const str = (v, max = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 const httpsUrl = (v) => (typeof v === 'string' && /^https:\/\/[^\s"<>]+$/.test(v) ? v.slice(0, 2000) : undefined);
-const count = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : 0);
+// Capped at a trillion: nothing has more views, and a silly number would stretch the card.
+const count = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.min(Math.round(Number(v)), 1e12) : 0);
 /** A saved video's copy of its card: only the fields the card shows, checked. */
 function videoCopy(v) {
   if (!v || typeof v !== 'object' || !PLATFORM_KEYS.includes(v.platform) || !httpsUrl(v.url)) return null;
@@ -730,24 +736,24 @@ app.post('/api/watch', express.json({ limit: '24kb' }), requireRefreshPassword, 
       video = videoCopy(req.body?.video);
       if (!video) return res.status(400).json({ error: 'That video could not be saved.' });
       if (!old && list.filter((w) => w.kind === 'video').length >= MAX_SAVED_VIDEOS) return res.status(400).json({ error: `Saved videos are full (${MAX_SAVED_VIDEOS}). Remove one first.` });
-    } else if (!old && list.filter((w) => w.kind !== 'video').length >= MAX_WATCH) {
+    } else if (!(old && byHand(old)) && list.filter(byHand).length >= MAX_WATCH) {
       return res.status(400).json({ error: `The watchlist is full (${MAX_WATCH}). Unpin something first.` });
     }
     // Saving again keeps the date it was first saved.
     list.push({ kind, key, label: str(req.body?.label) || key, hist: str(req.body?.hist) || undefined, video, at: old?.at || new Date().toISOString() });
-    // Saving a video also follows its hashtags and its sound (while there's room in the watchlist).
+    // Saving a video also follows its sound and its hashtags (while there's room: MAX_FOLLOWS).
     if (kind === 'video') {
       const f = req.body?.follow || {};
       const follows = [
-        ...(Array.isArray(f.tags) ? f.tags.slice(0, 30) : []).map((t) => ({ kind: 'tag', key: str(t?.key, 100)?.toLowerCase().replace(/^#/, ''), label: str(t?.label, 101) })),
         ...(f.sound ? [{ kind: 'sound', key: str(f.sound.key, 300), label: str(f.sound.label), hist: str(f.sound.hist, 300) || undefined }] : []),
+        ...(Array.isArray(f.tags) ? f.tags.slice(0, 30) : []).map((t) => ({ kind: 'tag', key: str(t?.key, 100)?.toLowerCase().replace(/^#/, ''), label: str(t?.label, 101) })),
       ].filter((x) => x.key);
       for (const x of follows) {
         const i = list.findIndex((w) => w.kind === x.kind && w.key === x.key);
         if (i >= 0) {
           // Already followed: by hand (left as is), or for other saved videos (this one is added).
           if (list[i].via && !list[i].via.includes(key)) list[i] = { ...list[i], via: [...list[i].via, key] };
-        } else if (list.filter((w) => w.kind !== 'video').length < MAX_WATCH) {
+        } else if (list.filter(followed).length < MAX_FOLLOWS) {
           list.push({ ...x, label: x.label || x.key, via: [key], at: new Date().toISOString() });
         }
       }
@@ -896,6 +902,15 @@ app.get('/api/media', async (req, res) => {
   } catch {
     if (!res.headersSent) res.status(400).end();
   }
+});
+
+// A request that can't be read (broken JSON, too big): a short answer, not Express's error page with the server's
+// file paths in it.
+app.use((err, _req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = err.status || err.statusCode || 500;
+  if (status >= 500) console.error(err);
+  res.status(status).json({ error: status === 413 ? 'That is too big to send.' : status < 500 ? 'The request could not be read.' : 'Something went wrong on the server.' });
 });
 
 await loadCache();
