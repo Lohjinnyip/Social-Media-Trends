@@ -5,7 +5,9 @@
 import { config } from './config.js';
 import { estimateCost } from './cost.js';
 
-const PLATFORMS = ['tiktok', 'instagram', 'facebook'];
+// TikTok isn't in the panel: through Apify it costs about $0.50 a day, and its data comes free from the bookmark.
+// Whether Apify pulls TikTok is left to APIFY_SOURCES in the env.
+const PLATFORMS = ['instagram', 'facebook'];
 const MAX_LIST = 10; // hashtags, accounts or search words in one list
 const MAX_TEXT = 200; // characters in one of them
 
@@ -14,10 +16,6 @@ export const FIELDS = {
   sources: { kind: 'sources' },
   days: { kind: 'days' },
   time: { kind: 'time' },
-  'tiktok.searchQueries': { kind: 'list' },
-  'tiktok.hashtags': { kind: 'list', tag: true },
-  'tiktok.resultsPerQuery': { kind: 'count', max: 30 },
-  'tiktok.trendsEnabled': { kind: 'bool' },
   'instagram.hashtags': { kind: 'list', tag: true },
   'instagram.hashtagPosts': { kind: 'count', max: 50 },
   'instagram.pages': { kind: 'list' },
@@ -62,7 +60,7 @@ function clean(key, v) {
   switch (f.kind) {
     case 'sources':
       if (!Array.isArray(v)) throw new Error('Platforms: expected a list.');
-      return PLATFORMS.filter((p) => v.includes(p));
+      return [...DEFAULTS.sources.filter((p) => !PLATFORMS.includes(p)), ...PLATFORMS.filter((p) => v.includes(p))];
     case 'days':
       if (!Array.isArray(v)) throw new Error('Pull days: expected a list.');
       return [...new Set(v.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort();
@@ -90,7 +88,6 @@ function clean(key, v) {
   }
 }
 const label = (key) => ({
-  'tiktok.searchQueries': 'TikTok search words', 'tiktok.hashtags': 'TikTok hashtags', 'tiktok.resultsPerQuery': 'TikTok videos per search',
   'instagram.hashtags': 'Instagram hashtags', 'instagram.hashtagPosts': 'Instagram hashtag posts', 'instagram.pages': 'Instagram accounts',
   'instagram.pagePosts': 'Instagram account posts', 'facebook.pages': 'Facebook pages', 'facebook.pagePosts': 'Facebook page posts',
   'facebook.hashtags': 'Facebook hashtags', 'facebook.hashtagPosts': 'Facebook hashtag posts',
@@ -117,7 +114,7 @@ export function estimate(values) {
     const platforms = Object.fromEntries(PLATFORMS.map((p) => [p, {
       on: config.apifySources.includes(p),
       posts: e.posts[p],
-      perPull: e.perRun[p] + (p === 'tiktok' ? e.perRun.tiktokTrends : 0),
+      perPull: e.perRun[p],
     }]));
     return { platforms, pullsPerMonth: Math.round(e.runsPerDay.instagram * 30), perMonth: e.perMonth, apify: !!config.apifyToken };
   });

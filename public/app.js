@@ -1106,7 +1106,8 @@ let role = 'owner';
   $('#shareBtn').hidden = false;
 })();
 
-// ── ⚙ Apify settings: hashtags, accounts, search words, post counts, pull days and time, platforms on/off ──
+// ── ⚙ Apify settings: Instagram and Facebook hashtags, accounts, post counts, pull days and time, on/off ──
+// TikTok isn't here: its data comes free from the bookmark, and through Apify it costs about $0.50 a day.
 // The server keeps them (backed up with the imports) and uses them from the next pull. The estimate is worked
 // out by the server as you type, from the same prices it uses for the startup estimate.
 const AP_DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
@@ -1123,12 +1124,6 @@ const AP_PLATFORMS = [
     ['facebook.pagePosts', 'Posts from pages', 'count'],
     ['facebook.hashtags', 'Hashtags', 'list', 'e.g. viralmalaysia'],
     ['facebook.hashtagPosts', 'Posts from hashtags', 'count'],
-  ] },
-  { key: 'tiktok', name: 'TikTok', fields: [
-    ['tiktok.searchQueries', 'Search words', 'list', 'e.g. viral malaysia, trending malaysia'],
-    ['tiktok.resultsPerQuery', 'Videos per search word or hashtag', 'count'],
-    ['tiktok.hashtags', 'Hashtags', 'list', 'e.g. viralmalaysia, fypmalaysia'],
-    ['tiktok.trendsEnabled', 'Also pull Creative Center trends (hashtags and sounds, about $0.20 a day)', 'bool'],
   ] },
 ];
 let apify = null; // the server's answer: values, defaults, changed, limits, estimate, usage
