@@ -1089,6 +1089,8 @@ function toLogin() {
 let role = 'owner';
 (async () => {
   const s = await fetch('/api/session', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+  // View-only links don't get the ⚙ Apify panel (the server refuses them too).
+  $('#apifyBtn').hidden = s?.role === 'viewer';
   if (!s?.required || !s.user) return;
   $('#who').hidden = false;
   if (s.role === 'viewer') {
@@ -1103,6 +1105,153 @@ let role = 'owner';
   $('#logoutBtn').hidden = false;
   $('#shareBtn').hidden = false;
 })();
+
+// ── ⚙ Apify settings: hashtags, accounts, search words, post counts, pull days and time, platforms on/off ──
+// The server keeps them (backed up with the imports) and uses them from the next pull. The estimate is worked
+// out by the server as you type, from the same prices it uses for the startup estimate.
+const AP_DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
+const AP_PLATFORMS = [
+  { key: 'instagram', name: 'Instagram', fields: [
+    ['instagram.hashtags', 'Hashtags', 'list', 'e.g. viralmalaysia, malaysiaviral'],
+    ['instagram.hashtagPosts', 'Posts from hashtags', 'count'],
+    ['instagram.pages', 'Accounts (usernames or profile links)', 'list', 'e.g. worldofbuzz, sayscom'],
+    ['instagram.pagePosts', 'Posts from accounts', 'count'],
+    ['instagram.fillVideos', 'Look up video files so hashtag Reels play inside the dashboard (+$0.0027 each)', 'bool'],
+  ] },
+  { key: 'facebook', name: 'Facebook', fields: [
+    ['facebook.pages', 'Pages (links)', 'list', 'e.g. https://www.facebook.com/thestaronline'],
+    ['facebook.pagePosts', 'Posts from pages', 'count'],
+    ['facebook.hashtags', 'Hashtags', 'list', 'e.g. viralmalaysia'],
+    ['facebook.hashtagPosts', 'Posts from hashtags', 'count'],
+  ] },
+  { key: 'tiktok', name: 'TikTok', fields: [
+    ['tiktok.searchQueries', 'Search words', 'list', 'e.g. viral malaysia, trending malaysia'],
+    ['tiktok.resultsPerQuery', 'Videos per search word or hashtag', 'count'],
+    ['tiktok.hashtags', 'Hashtags', 'list', 'e.g. viralmalaysia, fypmalaysia'],
+    ['tiktok.trendsEnabled', 'Also pull Creative Center trends (hashtags and sounds, about $0.20 a day)', 'bool'],
+  ] },
+];
+let apify = null; // the server's answer: values, defaults, changed, limits, estimate, usage
+const money = (n) => (n > 0 && n < 0.01 ? '<$0.01' : `$${(n || 0).toFixed(2)}`);
+const apSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const AP_EDITED = '<i title="Changed here: differs from the server\'s own setting">●</i>';
+
+function apField([key, label, kind, hint]) {
+  const v = apify.values[key];
+  const edited = apSame(v, apify.defaults[key]) ? '' : AP_EDITED;
+  if (kind === 'bool') return `<label class="ap-check wide"><input type="checkbox" name="${key}"${v ? ' checked' : ''}> <span>${esc(label)}${edited}</span></label>`;
+  if (kind === 'count') {
+    const max = apify.limits[key];
+    return `<label class="ap-field"><span>${esc(label)}${edited}</span><input type="number" name="${key}" min="1" max="${max}" step="1" value="${v}" title="1 to ${max}"></label>`;
+  }
+  return `<label class="ap-field"><span>${esc(label)}${edited}</span><textarea name="${key}" rows="${Math.min(4, Math.max(1, Math.ceil(v.join(', ').length / 60)))}"placeholder="${esc(hint || '')}" title="Separate with commas. At most ${apify.maxList}.">${esc(v.join(', '))}</textarea></label>`;
+}
+
+function renderApify() {
+  const v = apify.values;
+  const d = apify.defaults;
+  const u = apify.usage;
+  const usage = u?.used != null
+    ? `<p class="ap-usage${u.limit && u.used >= u.limit * 0.8 ? ' warn' : ''}">Apify this month: <b>${money(u.used)}</b>${u.limit ? ` of your <b>${money(u.limit)}</b> monthly limit` : ''}. Apify stops runs at that limit, whatever is set here.</p>`
+    : '';
+  const whenEdited = apSame(v.days, d.days) && apSame(v.time, d.time) ? '' : AP_EDITED;
+  $('#apifyForm').innerHTML = `${usage}
+    <fieldset class="ap-sec"><legend>When ${whenEdited}</legend>
+      <div class="ap-days">${AP_DAYS.map(([n, name]) => `<label><input type="checkbox" name="days" value="${n}"${v.days.includes(n) ? ' checked' : ''}> ${name}</label>`).join('')}</div>
+      <div class="ap-when">
+        <label class="ap-field"><span>Time (Malaysia)</span><input type="time" name="time" value="${esc(v.time)}"></label>
+        <p class="muted ap-note">One pull on each ticked day. If the site is asleep then, it pulls when it's next opened. No days ticked: a pull every 12 hours.</p>
+      </div>
+    </fieldset>
+    ${AP_PLATFORMS.map((p) => `
+    <fieldset class="ap-sec${v.sources.includes(p.key) ? '' : ' off'}" data-ap="${p.key}">
+      <div class="ap-head"><label><input type="checkbox" name="sources" value="${p.key}"${v.sources.includes(p.key) ? ' checked' : ''}> ${p.name}${v.sources.includes(p.key) === d.sources.includes(p.key) ? '' : AP_EDITED}</label><span class="ap-cost" data-cost="${p.key}"></span></div>
+      <div class="ap-body">${p.fields.map(apField).join('')}</div>
+    </fieldset>`).join('')}
+    <div class="ap-foot">
+      <div class="ap-total" id="apTotal"></div>
+      <div class="ap-btns">
+        <button type="button" class="btn danger" id="apReset" title="Go back to the server's own settings (.env or Render's Environment)">Reset to defaults</button>
+        <button type="submit" class="btn primary" id="apSave">Save</button>
+      </div>
+    </div>`;
+  showEstimate(apify.estimate);
+}
+
+function apValues() {
+  const f = $('#apifyForm');
+  const out = {
+    sources: [...f.querySelectorAll('[name=sources]:checked')].map((i) => i.value),
+    days: [...f.querySelectorAll('[name=days]:checked')].map((i) => Number(i.value)),
+    time: f.elements.time.value,
+  };
+  for (const p of AP_PLATFORMS) {
+    for (const [key, , kind] of p.fields) {
+      const el = f.elements[key];
+      out[key] = kind === 'bool' ? el.checked : kind === 'count' ? Number(el.value) : el.value;
+    }
+  }
+  return out;
+}
+
+function showEstimate(e, error = '') {
+  for (const p of AP_PLATFORMS) {
+    const x = e?.platforms?.[p.key];
+    const cell = document.querySelector(`[data-cost="${p.key}"]`);
+    if (cell && e) cell.textContent = !x?.on ? 'Off' : `≈ ${x.posts} posts a pull, ~${money(x.perPull)}`;
+  }
+  const total = $('#apTotal');
+  if (!total) return;
+  if (error) return void (total.innerHTML = `<span class="ap-err">${esc(error)}</span>`);
+  if (!e) return void (total.textContent = '');
+  total.innerHTML = e.apify
+    ? `About <b>${money(e.perMonth)}</b> a month<small>${e.pullsPerMonth} pulls a month, at Apify's Free-plan prices</small>`
+    : '<span class="ap-err">No Apify token on this server, so nothing is pulled.</span>';
+}
+
+let apTimer;
+$('#apifyForm').addEventListener('input', (ev) => {
+  if (ev.target.name === 'sources') ev.target.closest('.ap-sec')?.classList.toggle('off', !ev.target.checked);
+  clearTimeout(apTimer);
+  apTimer = setTimeout(async () => {
+    const r = await fetch('/api/apify-settings/estimate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values: apValues() }) })
+      .then(async (res) => ({ ok: res.ok, ...(await res.json()) })).catch(() => null);
+    if (!r) return showEstimate(null, 'Could not reach the server.');
+    if (!r.ok) return showEstimate(null, r.error || 'Something is wrong with a value.');
+    showEstimate(r);
+  }, 300);
+});
+
+async function saveApify(body, done) {
+  const before = apify.values.sources;
+  const r = await postWithPassword('/api/apify-settings', body, 'Save');
+  if (r?.cancelled) return;
+  if (!r) return toast('Could not reach server');
+  if (r.error) return showEstimate(null, r.error);
+  apify = { ...apify, ...r };
+  renderApify();
+  const started = r.values.sources.filter((s) => !before.includes(s)).map((s) => LABEL[s]);
+  toast(done + (started.length ? ` ${started.join(' and ')} will pull now.` : ' It applies from the next pull.'));
+}
+$('#apifyForm').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  clearTimeout(apTimer);
+  saveApify({ values: apValues() }, 'Saved.');
+});
+$('#apifyForm').addEventListener('click', (ev) => {
+  if (ev.target.id !== 'apReset') return;
+  if (!confirm("Go back to the server's own settings (.env, or Render's Environment)? Every change made here is dropped.")) return;
+  saveApify({ reset: true }, 'Back to the default settings.');
+});
+$('#apifyBtn').addEventListener('click', async () => {
+  const r = await fetch('/api/apify-settings', { cache: 'no-store' }).then(async (res) => ({ ok: res.ok, ...(await res.json()) })).catch(() => null);
+  if (!r) return toast('Could not reach server');
+  if (!r.ok) return toast(r.error || 'Could not open the settings');
+  apify = r;
+  renderApify();
+  $('#apifyDialog').showModal();
+});
+$('#apifyClose').addEventListener('click', () => $('#apifyDialog').close());
 
 // ── View-only share links: made, copied and turned off here; whoever opens one can look but not change ──
 const fmtDate = (iso) => new Date(iso).toLocaleDateString('en-GB', { timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'short', year: 'numeric' });

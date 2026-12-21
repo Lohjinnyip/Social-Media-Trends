@@ -30,6 +30,12 @@ export function estimateCost(plan = 'free') {
     + (tiktok.dateFilter !== 'ALL_TIME' ? 1 : 0)
     + (tiktok.sort !== 'MOST_RELEVANT' ? 1 : 0);
   const apifyJobs = !!config.apifyToken;
+  // Posts paid for in one pull of each platform.
+  const posts = {
+    tiktok: apifyFor('tiktok') ? ttResults : 0,
+    instagram: apifyFor('instagram') ? count(instagram.hashtagPosts, instagram.hashtags) + (instagram.pages.length ? count(instagram.pagePosts, instagram.pages) : 0) : 0,
+    facebook: apifyFor('facebook') ? (facebook.pages.length ? count(facebook.pagePosts, facebook.pages) : 0) + count(facebook.hashtagPosts, facebook.hashtags) : 0,
+  };
   const perRun = {
     tiktok: apifyFor('tiktok') ? ttResults * (p.ttResult + ttAddons * p.ttAddon) + p.start : 0,
     instagram: apifyFor('instagram')
@@ -57,7 +63,7 @@ export function estimateCost(plan = 'free') {
     jobs_indeed: 1440 / (refresh.jobsMs / 60_000),
   };
   const perDay = Object.keys(perRun).reduce((sum, k) => sum + perRun[k] * runsPerDay[k], 0);
-  return { perRun, runsPerDay, perDay, perMonth: perDay * 30 };
+  return { posts, perRun, runsPerDay, perDay, perMonth: perDay * 30 };
 }
 
 export function costSummary() {

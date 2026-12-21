@@ -26,6 +26,7 @@
       <span id="live" class="live off"><i></i><span>Connecting…</span></span>
       <span id="clock" class="clock" title="Malaysia time (MYT)"></span>
       <button id="refreshAll" class="btn" title="Pull the latest from TikTok, Instagram, Facebook and YouTube">↻ Pull all</button>
+      <button id="apifyBtn" class="btn" hidden title="What Instagram, Facebook and TikTok pull through Apify, and when">⚙ Apify</button>
       <button id="themeToggle" class="btn icon" title="Toggle theme" aria-label="Toggle theme">◐</button>
       <button id="shareBtn" class="btn" hidden title="Make a view-only link for someone">🔗 Share</button>
       <span id="who" class="who" hidden></span>
@@ -258,6 +259,15 @@
       <button type="submit" class="btn primary" id="shareMake">Create link</button>
     </form>
     <div id="shareList" class="share-list"></div>
+  </dialog>
+
+  <dialog id="apifyDialog" class="share apify" aria-labelledby="apifyTitle">
+    <div class="vid-head">
+      <div class="vid-meta"><h2 id="apifyTitle">⚙ Apify settings</h2>
+        <p class="muted">What the paid pulls ask for, and when. Changes apply to the next pull, with no restart. Anything you leave as it is keeps the server's own setting. Your Apify token stays on the server and isn't shown here. <span style="color:var(--accent)">●</span> marks a setting changed here.</p></div>
+      <button type="button" class="btn" id="apifyClose" aria-label="Close">✕</button>
+    </div>
+    <form id="apifyForm" autocomplete="off"></form>
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

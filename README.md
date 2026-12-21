@@ -166,6 +166,8 @@ Estimated monthly cost with the default result counts, worst case:
 
 **Instagram and Facebook on Apify's free plan ($5/month):** set `APIFY_SOURCES=instagram,facebook`, `SOCIAL_DAYS=mon-fri`, each of the four post totals to `5`, and remove `jobstreet,linkedin,indeed` from `JOB_SOURCES` (they'd use most of the $5). That's 20 posts a weekday (10 Instagram Reels, 10 Facebook posts; about 100 a week), about $0.08 a pull, $0.40 a week, under $2 a month. Refresh intervals are capped at 24 days.
 
+**⚙ Apify settings in the dashboard:** the **⚙ Apify** button changes the hashtags, accounts, pages, TikTok search words, post counts, pull days and time, and which platforms Apify pulls, without touching `.env` or Render. The page shows the estimated price per pull and per month as you type, and this month's Apify spend. Saving needs `REFRESH_PASSWORD` (or being signed in), and view-only links don't see the button. Only what you changed is saved, with the imports, so it's in the gist backup and survives Render's restarts. Everything else still comes from the env, and **Reset to defaults** goes back to it. Changes apply to the next pull; switching a platform on pulls it straight away. Each post count is capped (50, or 30 TikTok videos per search) and each list at 10. `APIFY_TOKEN` stays in the env and is never shown or stored by the dashboard.
+
 News is free and refreshes every **3 min** (`NEWS_REFRESH_MINUTES`).
 
 ## Jobs
@@ -215,6 +217,7 @@ server/
   history.js          Day-by-day history of the same lists: item charts and the week's summary
   auth.js             Sign-in for the whole site (LOGIN_USERNAME + REFRESH_PASSWORD, signed cookie)
   config.js           Reads .env
+  apifySettings.js    The ⚙ Apify panel's settings: saved changes on top of .env, and the price estimate
   providers/
     apify.js          Starts an Apify actor and waits for its dataset
     tiktok.js         Trending videos + Creative Center trends
@@ -236,6 +239,7 @@ public/               Dashboard (vanilla JS, no build step)
 - `GET /api/stream?v=2`: Server-Sent Events. Emits a small `changed` notice whenever anything changes; the page then downloads `/api/state`, and a tab in the background waits until it is looked at again. Without `?v=2` (pages opened before this change) it emits the whole `state` instead.
 - `POST /api/refresh/:source`: `news`, `searchTrends`, `youtube`, `tiktok`, `instagram`, `facebook`, `tiktokTrends` or `all`. Send `{"password": "..."}` as JSON when `REFRESH_PASSWORD` is set. On a public host (Render, or `NODE_ENV=production`) this is off until it is set.
 - `POST /api/login` `{"username", "password"}`, `POST /api/logout`, `GET /api/session`: sign-in. Every other path needs a session when sign-in is on, except `/login.html`, `/import.html` and `/healthz`; changes (`POST`) also accept `{"password"}` as before.
+- `GET /api/apify-settings`: the ⚙ Apify panel's values, the env's values, what was changed, limits, estimate and this month's Apify spend. `POST /api/apify-settings/estimate` `{"values"}` prices values without saving; `POST /api/apify-settings` `{"values"}` or `{"reset": true}` saves (needs the password). Owner only.
 - `GET /api/history?kind=tag|sound&key=`: one item's place per day over the last 4 weeks. `kind=sound` takes the song's id key (`id:…`).
 - `GET /api/weekly`: the week's summary per list and tag.
 - `POST /api/watch` `{"kind": "tag"|"sound", "key", "label", "hist", "on"}`: pin or unpin.

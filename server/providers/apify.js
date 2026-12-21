@@ -56,3 +56,19 @@ export async function runActor(actorId, input, { maxItems = 500, paidItems = 0 }
 
   return api(`/datasets/${datasetId}/items?clean=true&limit=${maxItems}`);
 }
+
+// This month's Apify spend and the account's monthly cap, for the ⚙ Apify settings panel. Read at most every 10 minutes.
+let usage = { at: 0, value: null };
+/** { used, limit } in USD, or null when it can't be read. */
+export async function apifyUsage() {
+  if (!config.apifyToken) return null;
+  if (Date.now() - usage.at < 10 * 60_000) return usage.value;
+  try {
+    const { data } = await api('/users/me/limits');
+    usage = { at: Date.now(), value: { used: data?.current?.monthlyUsageUsd ?? null, limit: data?.limits?.maxMonthlyUsageUsd ?? null } };
+  } catch (e) {
+    console.error('[apify] could not read this month\'s usage:', e.message);
+    usage = { at: Date.now() - 9 * 60_000, value: null }; // try again in a minute
+  }
+  return usage.value;
+}

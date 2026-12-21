@@ -17,6 +17,8 @@ import { fetchYouTube, youtubeStatus } from './providers/youtube.js';
 import { fetchSearchTrends } from './providers/searchTrends.js';
 import { JOB_SOURCES, JOB_FETCHERS, jobSourceStatus, mergeJobs } from './providers/jobs.js';
 import { costSummary } from './cost.js';
+import { createApifySettings, estimate as apifyEstimate } from './apifySettings.js';
+import { apifyUsage } from './providers/apify.js';
 import { pullDays } from './pullDays.js';
 import { createGistBackup } from './providers/gistBackup.js';
 import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLikeVideos, isShown, IMPORT_TYPES, BOOKMARK_VERSION, myDay, tagOf, cleanTag, CATEGORIES } from './providers/tiktokImport.js';
@@ -31,6 +33,8 @@ const IMPORT_FILE = process.env.TIKTOK_IMPORT_FILE || path.join(ROOT, 'data', 't
 // Lists you send from TikTok Creative Center with the "Send to Social Pulse" bookmark.
 const backup = createGistBackup(config.importBackup);
 const imports = createImportStore(IMPORT_FILE, backup);
+// The ⚙ Apify settings changed in the dashboard (kept with the imports, so the backup has them).
+const apifySettings = createApifySettings(imports);
 // Day-on-day movement of the TikTok lists (new / up / down since the previous pull), from the monthly archive.
 const moves = createTrendMoves(backup, () => imports.get(), () => broadcast());
 // Day-by-day history of the same lists (item charts and the week's summary), also from the archive.
@@ -103,12 +107,14 @@ async function refresh(name) {
   const d = data[name];
   if (d.running || !src.enabled()) return;
   d.running = true;
+  d.lastTryAt = Date.now();
   broadcast();
   const t0 = Date.now();
   try {
     const result = await src.run();
     d.payload = result;
     d.updatedAt = new Date().toISOString();
+    d.fails = 0;
     d.error = result?.partialErrors?.length ? `Some feeds failed: ${result.partialErrors.join(' | ')}` : null;
     console.log(`[${name}] refreshed in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
     saveCache();
@@ -116,10 +122,11 @@ async function refresh(name) {
     if (src.paid) imports.setPaid(name, { payload: d.payload, updatedAt: d.updatedAt }).catch((e) => console.error(`[${name}] could not keep the result:`, e.message));
   } catch (e) {
     d.error = e.message;
+    d.fails = (d.fails || 0) + 1;
     console.error(`[${name}] ${e.message}`);
   } finally {
     d.running = false;
-    d.nextAt = new Date(fixedDays(name) ? nextSlot() : Date.now() + src.intervalMs).toISOString();
+    d.nextAt = new Date(CHECKED.includes(name) ? nextPullAt(name) : Date.now() + src.intervalMs).toISOString();
     broadcast();
   }
 }
@@ -127,10 +134,12 @@ async function refresh(name) {
 // ── Fixed pull days (SOCIAL_DAYS + SOCIAL_TIME, Malaysia time) ───────
 // For the paid social pulls: once a day on the chosen days, instead of every SOCIAL_REFRESH_MINUTES.
 // A server that was asleep at that time (Render's free plan) pulls when it wakes, unless the next pull is near.
-const fixedDays = (name) => !!config.refresh.socialDays && ['tiktok', 'instagram', 'facebook'].includes(name);
-const slots = config.refresh.socialDays ? pullDays(config.refresh.socialDays, config.refresh.socialTime) : null;
-const lastSlot = (now) => slots.last(now);
-const nextSlot = (now) => slots.next(now);
+// Days and time can change in the ⚙ Apify settings, so they are read from `config` every time.
+const SOCIAL = ['tiktok', 'instagram', 'facebook'];
+const fixedDays = (name) => !!config.refresh.socialDays && SOCIAL.includes(name);
+const slots = () => pullDays(config.refresh.socialDays, config.refresh.socialTime);
+const lastSlot = (now) => slots().last(now);
+const nextSlot = (now) => slots().next(now);
 const CATCH_UP_UNLESS_NEXT_WITHIN_MS = 4 * 3600_000;
 const RETRY_AFTER_MS = 3600_000;
 const TRIES_PER_SLOT = 3;
@@ -146,21 +155,47 @@ function dueNow(name, now = Date.now()) {
   return d.tries.n < TRIES_PER_SLOT && now - d.tries.at >= RETRY_AFTER_MS;
 }
 
+// The paid sources the ⚙ Apify settings can switch on and off, or move to other days: checked every
+// 5 minutes against `config`, so a change there applies to the next pull without a restart.
+const CHECKED = [...SOCIAL, 'tiktokTrends'];
+/** Whether a source pulled every intervalMs (no pull days set) is due: its last result is that old. */
+function dueByInterval(name, now = Date.now()) {
+  const d = data[name];
+  return (d.updatedAt ? now - Date.parse(d.updatedAt) : Infinity) >= SOURCES[name].intervalMs;
+}
+// Every try is paid for: after a failed one the next waits an hour (after 3 failures in a row, a whole interval),
+// whatever the pull days are, so changing the ⚙ Apify settings never starts a paid retry early.
+const retryWait = (name) => ((data[name].fails || 0) >= TRIES_PER_SLOT ? SOURCES[name].intervalMs : RETRY_AFTER_MS);
+const retryAt = (name) => (data[name].fails && data[name].lastTryAt ? data[name].lastTryAt + retryWait(name) : 0);
+function nextPullAt(name) {
+  const d = data[name];
+  const now = Date.now();
+  if (fixedDays(name)) {
+    // Today's pull failed and has tries left: the next try, else the next pull day.
+    const slot = lastSlot(now);
+    const missed = slot && (!d.updatedAt || Date.parse(d.updatedAt) < slot) && (d.tries?.slot !== slot || d.tries.n < TRIES_PER_SLOT);
+    return missed && retryAt(name) > now ? retryAt(name) : nextSlot(now);
+  }
+  return Math.max(d.updatedAt ? Date.parse(d.updatedAt) + SOURCES[name].intervalMs : 0, retryAt(name), now);
+}
+function checkPaid() {
+  for (const name of CHECKED) {
+    const d = data[name];
+    if (!SOURCES[name].enabled()) { d.nextAt = null; continue; }
+    if (d.running) continue;
+    const waiting = retryAt(name) > Date.now();
+    if (!waiting && (fixedDays(name) ? dueNow(name) : dueByInterval(name))) {
+      if (fixedDays(name)) { d.tries.n++; d.tries.at = Date.now(); }
+      refresh(name);
+    } else d.nextAt = new Date(nextPullAt(name)).toISOString();
+  }
+}
+
 function schedule() {
+  checkPaid();
+  setInterval(checkPaid, 5 * 60_000);
   for (const [name, src] of Object.entries(SOURCES)) {
-    if (!src.enabled()) continue;
-    if (fixedDays(name)) {
-      const tick = () => {
-        if (src.enabled() && dueNow(name)) {
-          data[name].tries.n++;
-          data[name].tries.at = Date.now();
-          refresh(name);
-        } else if (!data[name].running) data[name].nextAt = new Date(nextSlot()).toISOString();
-      };
-      tick();
-      setInterval(tick, 5 * 60_000);
-      continue;
-    }
+    if (CHECKED.includes(name) || !src.enabled()) continue;
     const age = data[name].updatedAt ? Date.now() - Date.parse(data[name].updatedAt) : Infinity;
     // Paid sources: don't re-scrape on every restart if the cache is still fresh.
     const firstIn = !src.paid || age >= src.intervalMs ? 0 : src.intervalMs - age;
@@ -670,6 +705,29 @@ app.post('/api/watch', express.json({ limit: '4kb' }), requireRefreshPassword, a
   res.json({ on, count: list.length });
 });
 
+// ── ⚙ Apify settings: what the paid pulls ask for, and when. Owner only; saving needs the password. ──
+app.get('/api/apify-settings', auth.ownerOnly, async (_req, res) => {
+  res.set('Cache-Control', 'no-store').json({ ...apifySettings.view(), estimate: apifyEstimate(), usage: await apifyUsage() });
+});
+// The price of values not saved yet, for the panel's live estimate.
+app.post('/api/apify-settings/estimate', express.json({ limit: '16kb' }), auth.ownerOnly, (req, res) => {
+  try { res.json(apifyEstimate(req.body?.values || {})); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post('/api/apify-settings', express.json({ limit: '16kb' }), auth.ownerOnly, requireRefreshPassword, async (req, res) => {
+  try {
+    if (req.body?.reset) await apifySettings.reset();
+    else await apifySettings.save(req.body?.values || {});
+  } catch (e) {
+    return res.status(400).json({ error: e.message });
+  }
+  const { changed } = apifySettings.view();
+  console.log(`[apify settings] ${req.body?.reset ? 'back to the env values' : `saved (${changed.length ? 'changed: ' + changed.join(', ') : 'same as the env'})`}`);
+  // A platform just switched on pulls now; everything else applies to the next pull.
+  checkPaid();
+  broadcast();
+  res.json({ ...apifySettings.view(), estimate: apifyEstimate() });
+});
+
 // ── View-only share links (like a Google Drive link): whoever opens one sees the dashboard but can't change it ──
 const MAX_SHARES = 50;
 const shareOut = (x) => ({ id: x.id, name: x.name, at: x.at, path: auth.sharePath(x.id) });
@@ -757,6 +815,7 @@ app.get('/api/media', async (req, res) => {
 
 await loadCache();
 await imports.load();
+apifySettings.apply();
 // The paid sources' last results, from the backup when this machine's cache is older (or wiped).
 for (const [name, saved] of Object.entries(imports.paid())) {
   const d = data[name];

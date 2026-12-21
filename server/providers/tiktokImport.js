@@ -439,7 +439,7 @@ export function createImportStore(file, backup = null) {
   let queue = Promise.resolve();
   let backupQueue = Promise.resolve();
   // The archive leaves out the last raw capture (it's only for fixing parsing problems) and the paid sources' results.
-  const forArchive = ({ lastRaw, readByTag, paid, ...rest }) => rest;
+  const forArchive = ({ lastRaw, readByTag, paid, apifySettings, ...rest }) => rest;
   /** Copies days that are in the backup's history but not yet in the monthly archive (e.g. from before the archive existed). */
   async function backfill() {
     const [history, archived] = await Promise.all([backup.history(), backup.archived()]);
@@ -463,9 +463,9 @@ export function createImportStore(file, backup = null) {
     }
     return false;
   };
-  // The latest change: an import, or a paid source's result (both are in the backup).
+  // The latest change: an import, a paid source's result or the Apify settings (all are in the backup).
   const newest = (st) => Math.max(0, ...IMPORT_TYPES.map((t) => Date.parse(st?.[t]?.importedAt) || 0),
-    ...Object.values(st?.paid || {}).map((p) => Date.parse(p?.updatedAt) || 0));
+    ...Object.values(st?.paid || {}).map((p) => Date.parse(p?.updatedAt) || 0), Date.parse(st?.apifySettings?.savedAt) || 0);
   /** Changes one pull's tag (null for none), without saving. A tagged pull replaces that tag's older pull. */
   function retagPull(type, at, tag) {
     const st = state[type];
@@ -674,6 +674,12 @@ export function createImportStore(file, backup = null) {
     paid: () => state.paid || {},
     async setPaid(name, entry) {
       state.paid = { ...state.paid, [name]: entry };
+      await persist();
+    },
+    /** The ⚙ Apify settings changed in the dashboard: { values, savedAt } (see apifySettings.js). Backed up with the imports. */
+    apifySettings: () => state.apifySettings || null,
+    async setApifySettings(entry) {
+      state.apifySettings = entry;
       await persist();
     },
     /** View-only share links, [{ id, name, at }]. Only ids: a working link also needs the server's secret. */
