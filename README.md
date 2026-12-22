@@ -177,6 +177,8 @@ Estimated monthly cost with the default result counts, worst case:
 
 Under each platform, **How each did · last 7 days** lists every hashtag and account: pulls, different posts it brought, how many were published this week, and its best post. It flags the ones that came back empty (with Apify's reason, e.g. a private or misspelt account) and those that only bring old posts, so you can see which to swap.
 
+Under that, **Found by hashtags** lists the accounts (Instagram) and pages (Facebook) the week's hashtag searches found that aren't followed yet, the most popular first (a post older than this week counts a tenth, so an account going viral now ranks above one that did a month ago). **+ Follow** adds one to the Accounts / Pages box; **Save** keeps it, and from the next pull its newest posts come in. So the hashtags find accounts, and the accounts bring their fresh posts. Facebook's hashtag search isn't limited to Malaysia, so open a page before following it.
+
 **Spending warning:** signed in as the owner, a banner shows once Apify's spend this month passes 80% of your Apify monthly limit (e.g. $4 of $5), and turns red at the limit, when Apify stops and Instagram and Facebook stop updating. It says when Apify's month starts again (Apify counts from your sign-up day, not the 1st). ✕ hides it until it gets worse or the month starts again. View-only links never see it.
 
 News is free and refreshes every **3 min** (`NEWS_REFRESH_MINUTES`).

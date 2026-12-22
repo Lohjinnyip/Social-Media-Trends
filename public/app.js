@@ -1440,6 +1440,7 @@ function renderApify() {
       <div class="ap-head"><label><input type="checkbox" name="sources" value="${p.key}"${v.sources.includes(p.key) ? ' checked' : ''}> ${p.name}${v.sources.includes(p.key) === d.sources.includes(p.key) ? '' : AP_EDITED}</label><span class="ap-cost" data-cost="${p.key}"></span></div>
       <div class="ap-body">${p.fields.map(apField).join('')}</div>
       ${apReport(p.key)}
+      ${apFound(p.key)}
     </fieldset>`).join('')}
     <div class="ap-foot">
       <div class="ap-total" id="apTotal"></div>
@@ -1464,13 +1465,57 @@ function apReport(platform) {
     if (r.unique && !r.fresh && !r.undated) return '<span class="ap-meh">Only older posts</span>';
     return '';
   };
-  const body = rows.map((r) => `<tr class="${r.listed ? '' : 'gone'}"><td>${esc(r.key)}</td><td>${r.pulls}</td><td>${r.unique}</td><td>${r.fresh}${r.undated ? `<small class="muted"> +${r.undated} undated</small>` : ''}</td>`
+  const body = rows.map((r) => `<tr class="${r.listed ? '' : 'gone'}"><td${r.name ? ` title="${esc(r.key)}"` : ''}>${esc(r.name || r.key)}</td><td>${r.pulls}</td><td>${r.unique}</td><td>${r.fresh}${r.undated ? `<small class="muted"> +${r.undated} undated</small>` : ''}</td>`
     + `<td>${r.best?.url ? `<a href="${esc(r.best.url)}" target="_blank" rel="noopener" title="${esc(r.best.author || '')}">${best(r)}</a>` : best(r)}</td><td>${note(r)}</td></tr>`).join('');
   return `<details class="ap-report"${ran ? ' open' : ''}><summary>How each did · last 7 days</summary>
     ${ran ? `<div class="ap-table"><table><thead><tr><th>Hashtag or account</th><th title="Pulls in the last 7 days">Pulls</th><th title="Different posts it brought">Posts</th><th title="Posts published in the last 7 days. Hashtag searches often bring back posts that are months old.">Posted this week</th><th>Best post</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`
     : '<p class="muted">Counted from the next pull on: each pull now notes which hashtag or account found each post.</p>'}
   </details>`;
 }
+
+/**
+ * Accounts the hashtag searches found this week that aren't followed yet (from the server's week of posts),
+ * the most popular first. + Follow adds one to the platform's Accounts / Pages box; Save keeps it.
+ */
+function apFound(platform) {
+  const rows = apify.found?.[platform] || [];
+  if (!rows.length) return '';
+  const [word, Word] = platform === 'instagram' ? ['account', 'Account'] : ['page', 'Page'];
+  const best = (b) => (!b ? '–' : b.views ? `${fmt(b.views)} views` : `${fmt(b.likes)} ♥`);
+  const name = (a) => (platform === 'instagram' && a.follow ? `@${a.follow}` : a.name);
+  const body = rows.map((a) => `<tr>`
+    + `<td>${a.profile ? `<a href="${esc(a.profile)}" target="_blank" rel="noopener" title="${esc(a.name)}">${esc(name(a))}</a>` : esc(name(a))}`
+    + `${a.via.length ? `<small class="muted"> via ${esc(a.via.join(', '))}</small>` : ''}</td>`
+    + `<td>${a.posts}</td>`
+    + `<td>${a.fresh}${a.undated ? `<small class="muted"> +${a.undated} undated</small>` : ''}</td>`
+    + `<td>${a.best?.url ? `<a href="${esc(a.best.url)}" target="_blank" rel="noopener" title="${esc(a.best.caption || '')}">${best(a.best)}</a>` : best(a.best)}`
+    + `${a.best && !a.best.fresh ? '<small class="muted"> (older post)</small>' : ''}</td>`
+    + `<td>${a.follow ? `<button type="button" class="btn ap-follow" data-platform="${platform}" data-follow="${esc(a.follow)}" title="Add to ${Word}s above, then press Save">+ Follow</button>` : ''}</td></tr>`).join('');
+  return `<details class="ap-report ap-found" open><summary>Found by hashtags · ${word}s you don't follow yet</summary>
+    <div class="ap-table"><table><thead><tr><th>${Word}</th><th title="Different posts of theirs this week's pulls brought">Posts</th><th title="Of those, published in the last 7 days">Posted this week</th><th>Best post</th><th></th></tr></thead><tbody>${body}</tbody></table></div>
+    <p class="muted">The most popular first. Open a name to look at the ${word} first. <b>+ Follow</b> adds it to ${Word}s above, then press <b>Save</b>. “Posts from ${word}s” is shared between them: about 5 each is plenty.</p>
+  </details>`;
+}
+
+// + Follow: adds the account to (or, clicked again, takes it out of) the platform's Accounts / Pages box.
+const apAccountKey = (s) => String(s).trim().replace(/^https?:\/\/(?:www\.|m\.|web\.)?(?:instagram|facebook)\.com\//i, '').replace(/^@/, '').replace(/[/#]+$/, '').toLowerCase();
+$('#apifyForm').addEventListener('click', (ev) => {
+  const b = ev.target.closest('.ap-follow');
+  if (!b) return;
+  const box = $('#apifyForm').elements[`${b.dataset.platform}.pages`];
+  if (!box) return;
+  const items = box.value.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
+  const at = items.findIndex((s) => apAccountKey(s) === apAccountKey(b.dataset.follow));
+  if (at >= 0) items.splice(at, 1);
+  else if (items.length >= apify.maxList) return toast(`At most ${apify.maxList} there: take one out first.`);
+  else items.push(b.dataset.follow);
+  box.value = items.join(', ');
+  b.classList.toggle('on', at < 0);
+  b.textContent = at < 0 ? '✓ Added' : '+ Follow';
+  b.title = at < 0 ? 'Press Save to keep it. Click again to take it out.' : 'Add to the list above, then press Save';
+  // The estimate follows, as when typing.
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+});
 
 function apValues() {
   const f = $('#apifyForm');

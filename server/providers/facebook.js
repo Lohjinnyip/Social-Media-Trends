@@ -56,6 +56,8 @@ function fbVia(it, run) {
   return u ? accountKey(u) : run.asked.length === 1 ? run.asked[0] : null;
 }
 
+const fbProfile = (id) => (/^\d{5,20}$/.test(String(id || '')) ? `https://www.facebook.com/${id}` : null);
+
 export function normalizeApify(it) {
   // Page posts list pictures in `media`; hashtag posts in `attachments`.
   const media = (it.media || it.attachments || [])[0] || {};
@@ -66,7 +68,13 @@ export function normalizeApify(it) {
     // Hashtag results have no `url`, only `permalink_url`.
     url: link(it, 'url', 'topLevelUrl', 'permalink_url', 'facebookUrl'),
     caption: text,
-    author: { handle: pick(it, 'pageName', 'user.name', 'video_owner.name'), name: pick(it, 'pageName', 'user.name', 'video_owner.name'), avatar: link(it, 'user.profilePic') },
+    author: {
+      handle: pick(it, 'pageName', 'user.name', 'video_owner.name'),
+      name: pick(it, 'pageName', 'user.name', 'video_owner.name'),
+      avatar: link(it, 'user.profilePic'),
+      // Page posts carry the page's link; hashtag posts only its number, which facebook.com/<number> opens.
+      url: link(it, 'facebookUrl', 'user.profileUrl') || fbProfile(pick(it, 'video_owner.id', 'owner.id')),
+    },
     thumbnail: link(media, 'thumbnail', 'photo_image.uri', 'image.uri', 'thumbnailImage.uri')
       || link(it, 'thumbnail', 'image.uri', 'preferred_thumbnail.image.uri', 'image'),
     videoUrl: fbVideoFile(it),

@@ -25,7 +25,7 @@ import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLike
 import { scoreVideo } from './providers/util.js';
 import { createTrendMoves, MOVE_TYPES, itemKey } from './trendMoves.js';
 import { createHistory } from './history.js';
-import { addPull, topPosts, sourceReport, currentSources } from './postLog.js';
+import { addPull, topPosts, sourceReport, currentSources, foundAccounts } from './postLog.js';
 import { addToDay, dayRecord, stacked, DAY_PLATFORMS } from './dayLog.js';
 import { createAuth } from './auth.js';
 
@@ -862,12 +862,17 @@ app.post('/api/watch', express.json({ limit: '24kb' }), requireRefreshPassword, 
 
 // ── ⚙ Apify settings: what the paid pulls ask for, and when. Owner only; saving needs the password. ──
 app.get('/api/apify-settings', auth.ownerOnly, async (_req, res) => {
-  res.set('Cache-Control', 'no-store').json({ ...apifySettings.view(), estimate: apifyEstimate(), usage: await apifyUsage(), report: apifyReport() });
+  res.set('Cache-Control', 'no-store').json({ ...apifySettings.view(), estimate: apifyEstimate(), usage: await apifyUsage(), report: apifyReport(), found: apifyFound() });
 });
 /** How each hashtag and account did over the last 7 days, per platform (from the week's log). */
 function apifyReport() {
   const now = currentSources(config);
   return Object.fromEntries(LOGGED.map((p) => [p, sourceReport(imports.postLog(), p, now[p])]));
+}
+/** Accounts the hashtag searches found this week that aren't followed yet, per platform (⚙ Apify's + Follow). */
+function apifyFound() {
+  const now = currentSources(config);
+  return Object.fromEntries(LOGGED.map((p) => [p, foundAccounts(imports.postLog(), p, now[p])]));
 }
 // This month's Apify spend, for the dashboard's warning banner (checked every half hour).
 app.get('/api/apify-usage', auth.ownerOnly, async (_req, res) => {
@@ -889,7 +894,7 @@ app.post('/api/apify-settings', express.json({ limit: '16kb' }), auth.ownerOnly,
   // A platform just switched on pulls now; everything else applies to the next pull.
   checkPaid();
   broadcast();
-  res.json({ ...apifySettings.view(), estimate: apifyEstimate(), report: apifyReport() });
+  res.json({ ...apifySettings.view(), estimate: apifyEstimate(), report: apifyReport(), found: apifyFound() });
 });
 
 // ── View-only share links (like a Google Drive link): whoever opens one sees the dashboard but can't change it ──

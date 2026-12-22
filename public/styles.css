@@ -542,6 +542,17 @@ dialog.apify { width: min(680px, 96vw); max-height: 92vh; }
 .ap-table td:last-child { white-space: normal; min-width: 160px; }
 .ap-table tr.gone td { opacity: .6; }
 .ap-table a { color: var(--accent); }
+.ap-found .ap-table td:last-child { min-width: 0; padding-right: 0; text-align: right; }
+.ap-follow { padding: 3px 9px; font-size: 12px; white-space: nowrap; }
+.ap-follow.on { border-color: var(--accent); color: var(--accent); }
+/* A fieldset grows to fit its widest line by default: the tables scroll inside it instead. */
+.ap-sec { min-width: 0; }
+/* Phones: the account (its hashtag under it), its best post and + Follow. */
+@media (max-width: 560px) {
+  .ap-found :is(th, td):is(:nth-child(2), :nth-child(3)) { display: none; }
+  .ap-found td small { display: block; }
+  .ap-follow { padding: 3px 7px; }
+}
 .ap-bad { color: var(--err); }
 .ap-meh { color: var(--warn); }
 

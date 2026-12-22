@@ -44,7 +44,11 @@ export function normalizeApify(it) {
     platform: 'instagram',
     url: pick(it, 'url') || (it.shortCode ? `https://www.instagram.com/reel/${it.shortCode}/` : null),
     caption: it.caption || '',
-    author: { handle: pick(it, 'ownerUsername'), name: pick(it, 'ownerFullName', 'ownerUsername') },
+    author: {
+      handle: pick(it, 'ownerUsername'),
+      name: pick(it, 'ownerFullName', 'ownerUsername'),
+      url: /^[\w.]{1,30}$/.test(it.ownerUsername || '') ? `https://www.instagram.com/${it.ownerUsername}/` : null,
+    },
     // Apify leaves displayUrl/videoUrl out for some posts. instagram.com/p/<code>/media/ redirects to the
     // post's picture and doesn't expire, so it fills the gap (and replaces an expired displayUrl).
     thumbnail: pick(it, 'displayUrl', 'thumbnailUrl', 'images.0') || igPicture(it.shortCode),
