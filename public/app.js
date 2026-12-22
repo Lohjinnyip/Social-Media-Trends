@@ -1390,10 +1390,10 @@ let role = 'owner';
 const AP_DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 const AP_PLATFORMS = [
   { key: 'instagram', name: 'Instagram', fields: [
-    ['instagram.hashtags', 'Hashtags', 'list', 'e.g. viralmalaysia, malaysiaviral'],
-    ['instagram.hashtagPosts', 'Posts from hashtags', 'count'],
     ['instagram.pages', 'Accounts (usernames or profile links)', 'list', 'e.g. worldofbuzz, sayscom'],
     ['instagram.pagePosts', 'Posts from accounts', 'count'],
+    ['instagram.hashtags', 'Hashtags', 'list', 'e.g. viralmalaysia, malaysiaviral'],
+    ['instagram.hashtagPosts', 'Posts from hashtags', 'count'],
     ['instagram.fillVideos', 'Look up video files so hashtag Reels play inside the dashboard (+$0.0027 each)', 'bool'],
   ] },
   { key: 'facebook', name: 'Facebook', fields: [
