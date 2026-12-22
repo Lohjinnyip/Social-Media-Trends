@@ -439,6 +439,16 @@ function compressed(b, encoding) {
   ).catch(() => null);
   return b.enc[encoding];
 }
+/** A JSON answer, compressed when the browser takes it (the Backup tab's lists are about 1 MB, about 10 times less packed). */
+async function sendJson(req, res, obj) {
+  const b = { body: Buffer.from(JSON.stringify(obj)), enc: {} };
+  const accepts = String(req.headers['accept-encoding'] || '');
+  const encoding = /\bbr\b/.test(accepts) ? 'br' : /\bgzip\b/.test(accepts) ? 'gzip' : null;
+  const packed = encoding && (await compressed(b, encoding));
+  res.set({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding' });
+  if (packed) res.set('Content-Encoding', encoding);
+  res.end(packed || b.body);
+}
 
 // ── HTTP ─────────────────────────────────────────────────────────────
 const app = express();
@@ -557,7 +567,7 @@ app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPas
     }
     const { items, total, pulls, at } = await imports.save(payload, type, tag);
     if (at) saved.push({ type, at });
-    backupView = null;
+    backupDays = null;
     listsChanged();
     if (!items.length) return res.status(422).json({ error: `Could not read any ${type} from that page.`, type, detected });
     console.log(`[tiktok import] ${items.length} ${type} (${payload.region || 'region unknown'})`);
@@ -599,7 +609,7 @@ app.post('/api/import/tiktok/tag', express.json({ limit: '4kb' }), requireRefres
     if (IMPORT_TYPES.includes(s?.type) && typeof s.at === 'string' && (await imports.retag(s.type, s.at, tag))) changed++;
   }
   if (!changed) return res.status(404).json({ error: 'That import is no longer in the list.' });
-  backupView = null;
+  backupDays = null;
   listsChanged();
   console.log(`[tiktok import] tagged ${changed} pull(s) as ${tag || '(no tag)'}`);
   broadcast();
@@ -612,62 +622,74 @@ app.post('/api/import/tiktok/untag', express.json({ limit: '4kb' }), requireRefr
   if (!tag) return res.status(400).json({ error: 'No tag given.' });
   const pulls = await imports.untag(tag);
   if (!pulls) return res.status(404).json({ error: `No pulls have the tag "${tag}".` });
-  backupView = null;
+  backupDays = null;
   listsChanged();
   console.log(`[tiktok import] removed the tag ${tag} from ${pulls} pull(s)`);
   broadcast();
   res.json({ tag, pulls });
 });
 
-// What the backup gist holds, for the Backup page (public/backup.html). Read-only, and without the raw
-// capture. Cached briefly so page visits don't spend GitHub's rate limit.
-// ?day=YYYY-MM-DD shows the backup as it was at the end of that day (Malaysia time), from the gist's history.
-let backupView = null;
-app.get('/api/import/backup', async (req, res) => {
-  const lists = (st) => {
-    st = { ...st };
-    // Versions saved before topics existed hold the TikTok One list under hashtags.
-    if (st.hashtags && !st.topics && /user-insight/i.test(st.hashtags.pageUrl || '')) [st.topics, st.hashtags] = [st.hashtags, undefined];
-    return Object.fromEntries(IMPORT_TYPES.filter((t) => st?.[t]?.items?.length).map((t) => {
-      const { importedAt, region, period, pageUrl, pulls } = st[t];
-      // Videos removed from the dashboard are still here, marked.
-      const items = t === 'videos' && st.hidden ? st[t].items.map((v) => (isShown(v, st.hidden) ? v : { ...v, removed: true })) : st[t].items;
-      return [t, { items, importedAt, region, period, pageUrl, pulls: pulls || [] }];
-    }));
-  };
-  // A day's Instagram, Facebook and YouTube videos: this server's own record has today's and yesterday's with their
-  // newest numbers (saved to GitHub only every few hours); older days come from the saved copy.
-  const platformsFor = (st, day) => {
-    const mine = dayRecord(imports.get(), day, myDay);
-    return Object.keys(mine).length ? mine : dayRecord(st, day, myDay);
-  };
-  const local = { source: 'local', status: imports.backupStatus(), days: [], lists: lists(imports.get()), platforms: platformsFor({}, myDay(new Date().toISOString())) };
-  if (!backup) return res.json(local);
+// What the backup holds, for the dashboard's 📦 Backup tab. Read-only, and without the raw capture.
+// - /api/import/backup: today, from this server's own copy (the same data the backup gist has, and newer
+//   Instagram/Facebook/YouTube numbers): no call to GitHub, so the tab opens at once.
+// - /api/import/backup/days: the earlier days kept (the gist's history and the monthly archive), read from GitHub
+//   only when the tab asks for them, and kept for 10 minutes so visits don't spend GitHub's rate limit.
+// - /api/import/backup?day=YYYY-MM-DD: that day as it was at its end (Malaysia time), read from GitHub.
+const backupLists = (st) => {
+  st = { ...st };
+  // Versions saved before topics existed hold the TikTok One list under hashtags.
+  if (st.hashtags && !st.topics && /user-insight/i.test(st.hashtags.pageUrl || '')) [st.topics, st.hashtags] = [st.hashtags, undefined];
+  return Object.fromEntries(IMPORT_TYPES.filter((t) => st?.[t]?.items?.length).map((t) => {
+    const { importedAt, region, period, pageUrl, pulls } = st[t];
+    // Videos removed from the dashboard are still here, marked.
+    const items = t === 'videos' && st.hidden ? st[t].items.map((v) => (isShown(v, st.hidden) ? v : { ...v, removed: true })) : st[t].items;
+    return [t, { items, importedAt, region, period, pageUrl, pulls: pulls || [] }];
+  }));
+};
+// A day's Instagram, Facebook and YouTube videos: this server's own record has today's and yesterday's with their
+// newest numbers (saved to GitHub only every few hours); older days come from the saved copy.
+const backupPlatforms = (st, day) => {
+  const mine = dayRecord(imports.get(), day, myDay);
+  return Object.keys(mine).length ? mine : dayRecord(st, day, myDay);
+};
+const backupState = () => ({ status: imports.backupStatus(), lastBackup: imports.lastBackup(), archive: imports.archiveError() ? 'failed' : 'ok' });
+let backupDays = null; // { at, days: [{ day, version?, savedAt?, raw? }] }
+async function savedDays() {
+  if (!backupDays || Date.now() - backupDays.at > 10 * 60_000) {
+    const [history, archived] = await Promise.all([backup.history(),
+      backup.archived().catch((e) => (console.error('[tiktok import] could not list the archive:', e.message), []))]);
+    // The last save of each day, newest day first: from the backup's history (its newest 500 saves),
+    // then older days from the monthly archive.
+    const days = [];
+    for (const h of history) if (!days.some((d) => d.day === myDay(h.savedAt))) days.push({ day: myDay(h.savedAt), ...h });
+    for (const a of archived) if (!days.some((d) => d.day === a.day)) days.push(a);
+    days.sort((a, b) => b.day.localeCompare(a.day));
+    backupDays = { at: Date.now(), days };
+  }
+  return backupDays.days;
+}
+app.get('/api/import/backup/days', async (req, res) => {
+  if (!backup) return res.json({ ...backupState(), days: [] });
   try {
-    if (!backupView || Date.now() - backupView.at > 30_000) {
-      const [info, history, archived] = await Promise.all([backup.info(), backup.history(),
-        backup.archived().catch((e) => (console.error('[tiktok import] could not list the archive:', e.message), []))]);
-      // The last save of each day, newest day first: from the backup's history (its newest 500 saves),
-      // then older days from the monthly archive.
-      const days = [];
-      for (const h of history) if (!days.some((d) => d.day === myDay(h.savedAt))) days.push({ day: myDay(h.savedAt), ...h });
-      for (const a of archived) if (!days.some((d) => d.day === a.day)) days.push(a);
-      days.sort((a, b) => b.day.localeCompare(a.day));
-      backupView = { at: Date.now(), info, days };
-    }
-    const { info, days } = backupView;
-    if (!info) return res.json({ ...local, note: 'No backup saved yet. It is made on the next import.' });
     // Only the dates go to the page: versions and archive addresses stay on the server.
-    const out = { source: 'gist', status: imports.backupStatus(), archive: imports.archiveError() ? 'failed' : 'ok', days: days.map(({ day }) => ({ day })) };
-    const want = /^\d{4}-\d{2}-\d{2}$/.test(req.query.day || '') ? days.find((d) => d.day === req.query.day) : null;
-    if (want && want !== days[0]) {
-      const saved = want.version ? { state: await backup.revision(want.version), savedAt: want.savedAt } : await backup.readArchived(want.raw);
-      return res.json({ ...out, day: want.day, savedAt: saved.savedAt, lists: lists(saved.state), platforms: platformsFor(saved.state, want.day) });
-    }
-    const day = days[0]?.day || null;
-    res.json({ ...out, day, savedAt: info.savedAt, lists: lists(info.state), platforms: day ? platformsFor(info.state, day) : {} });
+    res.json({ ...backupState(), days: (await savedDays()).map(({ day }) => ({ day })) });
   } catch (e) {
-    res.json({ ...local, error: `Could not read the backup: ${e.message}` });
+    res.status(502).json({ ...backupState(), error: `Could not read the backup: ${e.message}` });
+  }
+});
+app.get('/api/import/backup', async (req, res) => {
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(req.query.day || '') ? req.query.day : null;
+  const today = myDay(new Date().toISOString());
+  if (!day || day === today || !backup) {
+    return sendJson(req, res, { ...backupState(), source: 'server', day: today, lists: backupLists(imports.get()), platforms: backupPlatforms({}, today) });
+  }
+  try {
+    const want = (await savedDays()).find((d) => d.day === day);
+    if (!want) return res.status(404).json({ ...backupState(), error: 'Nothing was saved that day.' });
+    const saved = want.version ? { state: await backup.revision(want.version), savedAt: want.savedAt } : await backup.readArchived(want.raw);
+    sendJson(req, res, { ...backupState(), source: 'gist', day, savedAt: saved.savedAt, lists: backupLists(saved.state), platforms: backupPlatforms(saved.state, day) });
+  } catch (e) {
+    res.status(502).json({ ...backupState(), error: `Could not read the backup: ${e.message}` });
   }
 });
 

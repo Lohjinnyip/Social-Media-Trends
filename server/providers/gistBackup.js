@@ -21,10 +21,10 @@ export function createGistBackup({ token, gistId, apiUrl, name } = {}) {
   const { DESCRIPTION, ARCHIVE } = titles(name);
   const API = apiUrl || 'https://api.github.com';
   let id = gistId || null;
-  // Old versions never change, so each is fetched once.
+  // Old versions never change, so each is fetched once. Only the last 12 read are kept (a day is a few MB in memory).
   const revisions = new Map();
   const remember = (key, value) => {
-    if (revisions.size >= 40) revisions.delete(revisions.keys().next().value);
+    if (revisions.size >= 12) revisions.delete(revisions.keys().next().value);
     revisions.set(key, value);
   };
   // 'YYYY-MM' → archive gist id.

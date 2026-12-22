@@ -22,6 +22,7 @@
       <button data-tab="social" class="on" role="tab">Videos</button>
       <button data-tab="trends" role="tab">Trends &amp; News</button>
       <button data-tab="watch" role="tab" id="watchTab">👀 Watching <span class="tab-count" id="watchTabCount"></span></button>
+      <button data-tab="backup" role="tab" title="What the backup keeps, day by day">📦 Backup</button>
     </nav>
     <div class="top-right">
       <span id="live" class="live off"><i></i><span>Connecting…</span></span>
@@ -151,6 +152,26 @@
   </main>
   </div>
 
+  <div id="view-backup" class="view" hidden>
+  <main class="trends">
+    <div class="watch-bar backup-bar">
+      <div class="seg plat" id="backupPlatform" aria-label="Backup by platform"></div>
+      <div class="backup-day">
+        <button type="button" class="btn" id="backupEarlier" title="Read the list of earlier days from the backup on GitHub">📅 Earlier days</button>
+        <select id="backupDay" aria-label="Day" hidden></select>
+        <button type="button" class="btn" id="backupDownload" title="Download this day's data (all four platforms) as a JSON file">⬇ Download</button>
+      </div>
+    </div>
+    <p class="muted backup-status" id="backupStatus"></p>
+    <div class="panel">
+      <div class="panel-head"><h2>🎬 Videos <span class="muted" id="backupVideoCount"></span></h2></div>
+      <div id="backupVideos" class="video-grid"></div>
+      <div class="bk-more" id="backupVideosMore"></div>
+    </div>
+    <div id="backupLists"></div>
+  </main>
+  </div>
+
   <dialog id="pwDialog" class="pw" aria-labelledby="pwLabel">
     <form method="dialog">
       <label id="pwLabel" for="pwInput">Refresh password</label>
@@ -178,11 +199,11 @@
       <li><b>See what's saved:</b> every import is also kept in a backup (a private GitHub Gist), so it survives restarts. To look at it:
         <ul class="tt-notes">
           <li><b>Tags:</b> on TikTok One, pick a category in <i>Select an audience</i> (e.g. Games), press Search, then click the bookmark. The pull is tagged "Games" and replaces your last Games pull; other tags stay for a week. Change category and click again for the next tag. If the tag is wrong or missing, fix it on the page that opens. On the dashboard, the 🏷 buttons and the video menu show one tag at a time.</li>
-          <li><a href="/backup.html" target="_blank" rel="noopener">📦 See saved backup</a> (the button below): your videos, topics and hashtags as tables. Pick an earlier day in <i>Pulled on</i>; <i>Download</i> saves that day's data.</li>
+          <li><a href="/#tab=backup" data-go-tab="backup">📦 See saved backup</a> (the button below, or the 📦 Backup tab): your videos, topics and hashtags, and each day's Instagram, Facebook and YouTube videos. Press <i>📅 Earlier days</i> to pick an older day; <i>Download</i> saves that day's data.</li>
           <li>The backup file itself: <a href="https://gist.github.com/mine" target="_blank" rel="noopener">gist.github.com → Your gists</a> → <b>tiktok-import.json</b> → <b>Raw</b>. Only look; don't edit it.</li>
         </ul></li>
     </ol>
-    <div class="pw-actions"><a class="btn" href="/backup.html" target="_blank" rel="noopener">📦 See saved backup</a><button type="button" class="btn" id="ttClose">Close</button></div>
+    <div class="pw-actions"><a class="btn" href="/#tab=backup" data-go-tab="backup">📦 See saved backup</a><button type="button" class="btn" id="ttClose">Close</button></div>
   </dialog>
 
   <dialog id="vidDialog" class="vid" aria-labelledby="vidTitle">

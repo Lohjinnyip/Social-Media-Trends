@@ -2,69 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="referrer" content="no-referrer" />
   <title>Backup · Malaysia Social Pulse</title>
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="styles.css" />
-  <style>
-    main { max-width: 1100px; margin: 32px auto; padding: 0 20px; display: flex; flex-direction: column; gap: 16px; }
-    .top { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-    .top h1 { font-size: 22px; margin: 0; }
-    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-    .note { color: var(--muted); margin: 6px 0 0; }
-    .ok-title { color: var(--ok); }
-    .err-title { color: var(--err); }
-    .tabs { display: flex; gap: 6px; flex-wrap: wrap; background: none; border: 0; padding: 0; }
-    .tabs[hidden] { display: none; }
-    .tabs button { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; cursor: pointer; font: inherit; }
-    .tabs button.on { border-color: var(--accent, #ff3b5c); color: var(--accent, #ff3b5c); font-weight: 600; }
-    .plats { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
-    .plats button { font-weight: 600; }
-    .tabs button.dim:not(.on) { opacity: .5; }
-    .pulls { margin-top: 10px; align-items: center; }
-    .pulls button { padding: 4px 10px; font-size: 13px; }
-    .sub { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
-    .tablewrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th { text-align: left; color: var(--muted); font-weight: 600; padding: 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-    td { padding: 8px; border-top: 1px solid var(--line); vertical-align: middle; }
-    td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-    td.rk { color: var(--muted); width: 28px; text-align: right; }
-    tr.removed td { opacity: .4; }
-    td.cap { max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    img.thumb, .ph { width: 40px; height: 52px; border-radius: 6px; object-fit: cover; background: var(--panel-2); display: block; }
-    a { color: inherit; }
-    a.open { white-space: nowrap; }
-    .empty { color: var(--muted); padding: 16px 0; }
-    .pick { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 14px; }
-    .pick select { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; font: inherit; font-weight: 600; cursor: pointer; }
-  </style>
+  <!-- The backup is now the dashboard's 📦 Backup tab; old links and bookmarks land there. -->
+  <meta http-equiv="refresh" content="0; url=/#tab=backup" />
+  <script>location.replace('/#tab=backup');</script>
 </head>
 <body>
-  <main>
-    <div class="top">
-      <h1>📦 Backup</h1>
-      <div class="row">
-        <label class="pick" id="pickWrap" hidden>Pulled on
-          <select id="day"></select>
-        </label>
-        <button class="btn" id="download" disabled>⬇ Download (JSON)</button>
-        <a class="btn" href="/">Open dashboard →</a>
-      </div>
-    </div>
-    <div class="panel">
-      <h2 id="title">Loading…</h2>
-      <p class="note" id="msg"></p>
-    </div>
-    <div class="panel" id="listsPanel" hidden>
-      <div class="tabs plats" id="plats"></div>
-      <div class="tabs" id="tabs"></div>
-      <div class="tabs pulls" id="pulls" hidden></div>
-      <p class="sub" id="meta"></p>
-      <div class="tablewrap" id="table"></div>
-    </div>
-  </main>
-  <script src="backup.js" type="module"></script>
+  <p><a href="/#tab=backup">📦 The backup is now a tab in the dashboard: open it.</a></p>
 </body>
 </html>

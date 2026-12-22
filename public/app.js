@@ -62,7 +62,7 @@ function lookup(list, build) {
   return c.value;
 }
 const NONE = [];
-const ui = { platform: 'all', sort: 'score', ttTag: '', soundKind: 'all', soundPlatform: 'all', tagPlatform: 'all', tagMove: 'all', lang: 'all', tab: 'social', newsView: 'latest', newsOutlet: 'all', watchPlatform: 'all', watchGroup: 'video' };
+const ui = { platform: 'all', sort: 'score', ttTag: '', soundKind: 'all', soundPlatform: 'all', tagPlatform: 'all', tagMove: 'all', lang: 'all', tab: 'social', newsView: 'latest', newsOutlet: 'all', watchPlatform: 'all', watchGroup: 'video', backupPlatform: 'tiktok' };
 const seenNews = new Set();
 let firstNewsLoad = true;
 const freshNews = new Set();
@@ -441,14 +441,19 @@ function findVideo(id) {
   const live = liveVideo(id);
   if (live) return live;
   const w = savedVideo(id);
-  return w?.video ? { ...w.video, id: w.key, stats: w.video.stats || {} } : null;
+  if (w?.video) return { ...w.video, id: w.key, stats: w.video.stats || {} };
+  // A video from the day shown in the 📦 Backup tab.
+  return lookup(bk.all, byId).get(id) || null;
 }
-/** A video card. `saved` is its entry in the watchlist when drawn in the Watching tab ({ at, live }). */
-function videoCard(v, i, saved) {
+/**
+ * A video card. `saved` is its entry in the watchlist when drawn in the Watching tab ({ at, live }).
+ * `opts` (the 📦 Backup tab): rank (the place shown), foot (the footer's text), faded (why it's faded).
+ */
+function videoCard(v, i, saved, opts = {}) {
   const s = v.sound;
   const on = watching('video', v.id);
   const saveBtn = `<button type="button" class="vsave${on ? ' on' : ''}" data-save-video="${esc(v.id)}" title="${on ? 'Saved in 👀 Watching: click to remove it' : 'Keep this video in 👀 Watching, even after it drops out of the trending lists'}">${on ? '★ Saved' : '☆ Save'}</button>`;
-  const when = saved
+  const when = opts.foot ? opts.foot : saved
     ? `<span title="${saved.live ? 'Still in the trending videos: these are its newest numbers' : 'No longer in the trending videos: these are its numbers from when it was saved'}">Saved ${ago(saved.at) || ''}${saved.live ? ' · 🔥 trending' : ''}</span>`
     : `<span>${ago(v.postedAt)}</span>${v.velocity ? `<span class="velocity">🔥 ${fmt(v.velocity)}/hr</span>` : ''}`;
   const soundHtml = s
@@ -456,12 +461,12 @@ function videoCard(v, i, saved) {
     : '';
   const thumb = media(v.thumbnail) || media(igPicture(v));
   const thumbFallback = v.thumbnailFallback || (v.thumbnail && igPicture(v) !== v.thumbnail ? igPicture(v) : '');
-  return `<article class="vcard">
+  return `<article class="vcard${opts.faded ? ' faded' : ''}"${opts.faded ? ` title="${esc(opts.faded)}"` : ''}>
     <a class="thumb" href="${esc(v.url)}" target="_blank" rel="noopener"${embedOf(v) || directVideo(v) ? ` data-play="${esc(v.id)}" title="Play here (Ctrl+click opens ${PLATFORM_NAMES[v.platform]})"` : ''}>
       ${thumb ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(thumb)}" data-fb="${esc(media(thumbFallback))}" alt="" onerror="if (this.dataset.fb) { this.src = this.dataset.fb; this.dataset.fb = ''; } else this.remove()">` : ''}
       ${!thumb && v.caption ? `<span class="textpost">${esc(v.caption.slice(0, 400))}</span>` : '<span class="noimg">▶</span>'}
       ${thumb && v.caption ? `<span class="textpost fb-text">${esc(v.caption.slice(0, 400))}</span>` : ''}
-      ${saved ? '' : `<span class="rank">#${i + 1}</span>`}
+      ${saved ? '' : `<span class="rank">#${opts.rank ?? i + 1}</span>`}
       <span class="pbadge ${v.platform}">${{ instagram: 'IG', facebook: 'FB', youtube: v.isShort ? 'YT Shorts' : 'YouTube', tiktok: 'TikTok' }[v.platform]}</span>
       <div class="overlay-stats">
         ${v.stats.views ? `<span>▶ ${fmt(v.stats.views)}</span>` : ''}
@@ -791,6 +796,7 @@ function trackNewNews() {
 
 function render() {
   if (!state) return;
+  if (ui.tab === 'backup') renderBackup();
   renderStatus();
   renderReminder();
   renderWatch();
@@ -898,6 +904,206 @@ $('#sortBy').addEventListener('change', (e) => { ui.sort = e.target.value; saveU
 $('#ttTagSel').addEventListener('change', (e) => setTtTag(e.target.value));
 $('#hashtags').addEventListener('click', (e) => { const b = e.target.closest('[data-tttag]'); if (b) setTtTag(b.dataset.tttag); });
 
+// ── 📦 Backup tab: what the backup (a private GitHub Gist) holds, day by day ──
+// Today comes from the server's own copy (no call to GitHub, so it opens at once); GitHub is read only when
+// "📅 Earlier days" is pressed (the list of days) and when one of them is picked (that day).
+const bk = { data: null, day: '', at: 0, busy: false, error: '', days: null, daysBusy: false, vids: {}, all: [] };
+async function loadBackup(day = bk.day) {
+  bk.busy = true;
+  bk.error = '';
+  renderBackup();
+  try {
+    const r = await fetch(`/api/import/backup${day ? `?day=${encodeURIComponent(day)}` : ''}`);
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || `The server answered ${r.status}.`);
+    bk.data = d;
+    bk.day = day;
+    bk.at = Date.now();
+    // Each platform's videos, made once per day loaded (cards, play and ☆ Save look them up here).
+    bk.vids = Object.fromEntries(PLATFORMS.map((p) => [p, p === 'tiktok' ? d.lists?.videos?.items || [] : (d.platforms?.[p]?.videos || []).map((v) => ({ ...v, platform: p }))]));
+    bk.all = Object.values(bk.vids).flat();
+  } catch (e) {
+    bk.error = e.message || 'Could not reach the server.';
+  }
+  bk.busy = false;
+  renderBackup();
+}
+async function loadBackupDays() {
+  bk.daysBusy = true;
+  renderBackup();
+  try {
+    const r = await fetch('/api/import/backup/days');
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || `The server answered ${r.status}.`);
+    bk.days = d.days || [];
+  } catch (e) {
+    toast(e.message || 'Could not read the earlier days.');
+  }
+  bk.daysBusy = false;
+  renderBackup();
+}
+const MY_DAY = (d) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
+/** "Today · 21 Dec 2026", "Yesterday · 20 Dec 2026", "Sat, 19 Dec 2026". */
+function bkDayLabel(day) {
+  const date = new Date(`${day}T12:00:00+08:00`);
+  const nice = date.toLocaleDateString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'short', year: 'numeric' });
+  if (day === MY_DAY(new Date())) return `Today · ${nice}`;
+  if (day === MY_DAY(new Date(Date.now() - 864e5))) return `Yesterday · ${nice}`;
+  return `${date.toLocaleDateString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', weekday: 'short' })}, ${nice}`;
+}
+const bkClock = (iso) => new Date(iso).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+/** How many things a platform has that day: TikTok's lists, or the videos (and YouTube's music chart). */
+function bkCount(p) {
+  const d = bk.data;
+  if (!d) return 0;
+  if (p === 'tiktok') return Object.values(d.lists || {}).reduce((n, l) => n + (l.items?.length || 0), 0);
+  return (d.platforms?.[p]?.videos?.length || 0) + (d.platforms?.[p]?.music?.length || 0);
+}
+/** The footer and place of a backup card: TikTok's tag and pull, or the best place reached that day. */
+function bkCardOpts(v, i, p) {
+  if (p === 'tiktok') {
+    return {
+      rank: v.rank ?? i + 1,
+      foot: `<span title="${esc(v.pulledAt ? `Pulled ${bkClock(v.pulledAt)}` : '')}">${v.tag ? `🏷 ${esc(v.tag)}` : 'TikTok pull'}${v.pulledAt ? ` · ${ago(v.pulledAt)}` : ''}</span>`,
+      faded: v.removed ? 'Removed from the dashboard with 🧹. Still kept in the backup.' : '',
+    };
+  }
+  const moved = v.lastRank && v.lastRank !== v.rank ? ` · last #${v.lastRank}` : '';
+  return { rank: v.rank ?? i + 1, foot: `<span title="The best place it reached that day${moved ? ', and its place in the last pull' : ''}">Best #${v.rank ?? i + 1}${moved}${v.postedAt ? ` · ${ago(v.postedAt)}` : ''}</span>` };
+}
+const bkChips = (key, items) => `<div class="tags">${capped(key, items, 30).map((h) =>
+  `<a class="htag official${watching('tag', h.name) ? ' watched' : ''}" target="_blank" rel="noopener" data-item="tag" data-key="${esc(h.name)}" title="${esc([h.category !== h.name && h.category, 'Click for its history and ☆ Watch · Ctrl+click opens TikTok'].filter(Boolean).join(' · '))}" href="https://www.tiktok.com/tag/${encodeURIComponent(h.name)}">${watching('tag', h.name) ? '<i class="star-on">★</i>' : ''}#${esc(h.name)}${h.posts ? `<small>${fmt(h.posts)} posts</small>` : h.views ? `<small>${fmt(h.views)} views</small>` : ''}</a>`).join('')}${moreBtn(key, items.length, 30)}</div>`;
+/** Topics or hashtags: one group per TikTok One category (tag) when the day has several. */
+function bkTagged(type, items) {
+  const tags = [...new Set(items.map((h) => h.tag || ''))];
+  if (tags.length < 2) return bkChips(`bk:${type}:${bk.day}`, items);
+  return tags.map((t) => {
+    const list = items.filter((h) => (h.tag || '') === t);
+    return `<div class="tag-head">🏷 ${esc(t || 'No tag')} <span class="muted">· ${list.length}</span></div>${bkChips(`bk:${type}:${bk.day}:${t}`, list)}`;
+  }).join('');
+}
+/** Songs, YouTube's music chart and creators: rows like the Sounds panel. */
+const bkRows = (key, items, row) => `<div class="sound-list bk-list">${capped(key, items, 20).map(row).join('')}${moreBtn(key, items.length, 20)}</div>`;
+const bkSong = (s, i) => {
+  const link = s.url || '#';
+  return `<div class="srow">
+    <span class="n">${s.rank ?? i + 1}</span>
+    <a class="scover" href="${esc(link)}" target="_blank" rel="noopener">${s.cover ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(media(s.cover))}" alt="" onerror="this.remove()">` : '♪'}</a>
+    <div style="min-width:0"><a class="stitle" href="${esc(link)}" target="_blank" rel="noopener" title="${esc(s.title)}">${esc(s.title)}</a>
+      <div class="smeta">${esc(s.author || '')}${s.views ? ` · ${fmt(s.views)} views` : ''}${s.tag ? ` · 🏷 ${esc(s.tag)}` : ''}</div></div>
+    <span></span>
+  </div>`;
+};
+const bkCreator = (c, i) => `<div class="srow">
+    <span class="n">${c.rank ?? i + 1}</span>
+    <a class="scover" href="${esc(c.url || '#')}" target="_blank" rel="noopener">${c.avatar ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(media(c.avatar))}" alt="" onerror="this.remove()">` : '👤'}</a>
+    <div style="min-width:0"><a class="stitle" href="${esc(c.url || '#')}" target="_blank" rel="noopener">${esc(c.name || c.handle || '')}</a>
+      <div class="smeta">${c.handle ? `@${esc(c.handle)}` : ''}${c.followers ? ` · ${fmt(c.followers)} followers` : ''}${c.likes ? ` · ${fmt(c.likes)} likes` : ''}</div></div>
+    <span></span>
+  </div>`;
+function renderBackup() {
+  const d = bk.data;
+  const p = PLATFORMS.includes(ui.backupPlatform) ? ui.backupPlatform : 'tiktok';
+  $('#backupPlatform').innerHTML = PLATFORMS.map((x) => {
+    const n = bkCount(x);
+    return `<button type="button" data-v="${x}" class="${p === x ? 'on' : ''}${d && !n ? ' none' : ''}">${PLATFORM_NAMES[x]}${d ? ` <small>${fmt(n)}</small>` : ''}</button>`;
+  }).join('');
+  // The day: "📅 Earlier days" asks GitHub for the list of days; then a menu.
+  $('#backupEarlier').hidden = !!bk.days;
+  $('#backupEarlier').disabled = bk.daysBusy;
+  $('#backupEarlier').textContent = bk.daysBusy ? 'Reading the backup…' : '📅 Earlier days';
+  $('#backupDay').hidden = !bk.days;
+  if (bk.days) {
+    const today = MY_DAY(new Date());
+    const months = [];
+    for (const x of bk.days.filter((x) => x.day !== today)) {
+      const m = x.day.slice(0, 7);
+      if (months.at(-1)?.m !== m) months.push({ m, opts: [] });
+      months.at(-1).opts.push(`<option value="${esc(x.day)}">${esc(bkDayLabel(x.day))}</option>`);
+    }
+    const monthName = (m) => new Date(`${m}-15T12:00:00+08:00`).toLocaleDateString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', month: 'long', year: 'numeric' });
+    const html = `<option value="">${esc(bkDayLabel(today))} (latest)</option>${months.map(({ m, opts }) => `<optgroup label="${esc(monthName(m))}">${opts.join('')}</optgroup>`).join('')}`;
+    if ($('#backupDay').dataset.html !== html) {
+      $('#backupDay').innerHTML = html;
+      $('#backupDay').dataset.html = html;
+    }
+    $('#backupDay').value = bk.day;
+  }
+  $('#backupDownload').disabled = !d;
+  // Where the data comes from.
+  const st = d || {};
+  const saving = st.status === 'saving' ? ' Saving the newest changes to it now.' : st.status === 'failed' ? ' ⚠ The last copy to GitHub failed; it is tried again by itself.' : '';
+  $('#backupStatus').innerHTML = bk.error
+    ? `<span class="down">⚠ ${esc(bk.error)}</span>`
+    : !d ? 'Loading…'
+    : st.source === 'gist'
+      ? `📅 <b>${esc(bkDayLabel(d.day))}</b>, as the backup kept it at the end of that day${d.savedAt ? ` (last saved ${esc(bkClock(d.savedAt))})` : ''}. <button type="button" class="linkbtn" id="backupToday">Back to today</button>`
+      : st.status === 'off'
+        ? 'No backup is set up (GITHUB_TOKEN is not set): this is only what this server has today.'
+        : `✓ Backed up to your private GitHub Gist${st.lastBackup ? `, last copied ${esc(bkClock(st.lastBackup))}` : ''}.${saving} Showing today. Press <b>📅 Earlier days</b> to look at an older day (read from the backup).`;
+  if (!d) {
+    $('#backupVideoCount').textContent = '';
+    $('#backupVideos').innerHTML = bk.busy ? Array(8).fill('<div class="skeleton"></div>').join('') : '';
+    $('#backupVideosMore').innerHTML = '';
+    $('#backupLists').innerHTML = '';
+    return;
+  }
+  $('#view-backup main').style.opacity = bk.busy ? '.5' : '';
+  // Videos: the dashboard's cards (play, ☆ Save), 48 at a time.
+  const vids = bk.vids[p] || [];
+  const key = `bk:videos:${p}:${bk.day}`;
+  $('#backupVideoCount').textContent = vids.length ? `· ${vids.length}` : '';
+  $('#backupVideos').innerHTML = vids.length
+    ? capped(key, vids, 48).map((v, i) => videoCard(v, i, null, bkCardOpts(v, i, p))).join('')
+    : `<div class="empty" style="grid-column:1/-1">${esc({
+      tiktok: 'No TikTok videos were imported that day.',
+      instagram: 'No Instagram posts were kept that day. Instagram is pulled through Apify on the days set in ⚙ Apify.',
+      facebook: 'No Facebook posts were kept that day. Facebook is pulled through Apify on the days set in ⚙ Apify.',
+      youtube: 'No YouTube videos were kept that day. YouTube is read every 30 minutes while the dashboard is running.',
+    }[p])} Days before 21 Dec 2026 only have TikTok, and Instagram and Facebook on the day of a pull.</div>`;
+  $('#backupVideosMore').innerHTML = moreBtn(key, vids.length, 48);
+  // Lists: TikTok's topics, hashtags, songs and creators; YouTube's music chart.
+  const panel = (title, n, body) => `<div class="panel"><div class="panel-head"><h2>${title} <span class="muted">· ${n}</span></h2></div>${body}</div>`;
+  const L = d.lists || {};
+  const lists = p === 'tiktok'
+    ? [
+      L.topics?.items?.length && panel('📈 Trending topics', L.topics.items.length, bkTagged('topics', L.topics.items)),
+      L.hashtags?.items?.length && panel('# Hashtags', L.hashtags.items.length, bkTagged('hashtags', L.hashtags.items)),
+      L.songs?.items?.length && panel('♪ Songs', L.songs.items.length, bkRows(`bk:songs:${bk.day}`, L.songs.items, bkSong)),
+      L.creators?.items?.length && panel('👤 Creators', L.creators.items.length, bkRows(`bk:creators:${bk.day}`, L.creators.items, bkCreator)),
+    ]
+    : p === 'youtube' && d.platforms?.youtube?.music?.length
+      ? [panel('🎵 Music chart', d.platforms.youtube.music.length, bkRows(`bk:music:${bk.day}`, d.platforms.youtube.music, bkSong))]
+      : [];
+  $('#backupLists').innerHTML = `<div class="bk-lists">${lists.filter(Boolean).join('')}</div>`;
+}
+$('#backupPlatform').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-v]');
+  if (!b) return;
+  ui.backupPlatform = b.dataset.v;
+  saveUi();
+  renderBackup();
+});
+$('#backupEarlier').addEventListener('click', loadBackupDays);
+$('#backupDay').addEventListener('change', (e) => loadBackup(e.target.value));
+$('#view-backup').addEventListener('click', (e) => { if (e.target.closest('#backupToday')) loadBackup(''); });
+$('#backupDownload').addEventListener('click', () => {
+  const d = bk.data;
+  if (!d) return;
+  const blob = new Blob([JSON.stringify({ day: d.day, tiktok: d.lists, ...d.platforms }, null, 2)], { type: 'application/json' });
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `social-pulse-backup-${d.day}.json` });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+// Links to the backup (the TikTok import pop-up) open this tab.
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-go-tab]');
+  if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+  e.preventDefault();
+  a.closest('dialog')?.close();
+  showTab(a.dataset.goTab);
+});
+
 function showTab(tab) {
   ui.tab = tab;
   saveUi();
@@ -905,12 +1111,18 @@ function showTab(tab) {
   $('#view-social').hidden = tab !== 'social';
   $('#view-trends').hidden = tab !== 'trends';
   $('#view-watch').hidden = tab !== 'watch';
+  $('#view-backup').hidden = tab !== 'backup';
   history.replaceState(null, '', `#tab=${tab}`);
+  // The backup is read when the tab is opened (today again if it was read over a minute ago).
+  if (tab === 'backup') {
+    if (!bk.busy && (!bk.data || (!bk.day && Date.now() - bk.at > 60_000))) loadBackup();
+    else renderBackup();
+  }
 }
 $('#tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); });
 const hashTab = location.hash.match(/tab=(\w+)/)?.[1];
 // An old link or saved setting may still say "jobs": that tab is gone, so it opens Videos.
-showTab(['trends', 'watch'].includes(hashTab || ui.tab) ? hashTab || ui.tab : 'social');
+showTab(['trends', 'watch', 'backup'].includes(hashTab || ui.tab) ? hashTab || ui.tab : 'social');
 
 /**
  * Posts to an action that needs the refresh password, asking for it when needed.

@@ -436,6 +436,7 @@ const BACKUP_RETRY_MS = 5 * 60_000;
 export function createImportStore(file, backup = null) {
   let state = {};
   let backupError = null;
+  let lastBackupAt = null;
   let archiveError = null;
   let queue = Promise.resolve();
   let backupQueue = Promise.resolve();
@@ -517,6 +518,7 @@ export function createImportStore(file, backup = null) {
     try {
       await backup.save(state);
       backupError = null;
+      lastBackupAt = new Date().toISOString();
     } catch (e) {
       backupError = e.message;
       // Tried again by itself: when GitHub's limit lifts, else in a few minutes (unless a newer save comes first).
@@ -578,6 +580,8 @@ export function createImportStore(file, backup = null) {
     get: () => state,
     /** 'ok', 'saving' (a copy is on its way to GitHub), 'off' (no backup set up) or 'failed'. */
     backupStatus: () => (!backup ? 'off' : backupBusy ? 'saving' : backupError ? 'failed' : backupPending ? 'saving' : 'ok'),
+    /** When this server last copied to the backup (null before its first copy since it started). */
+    lastBackup: () => lastBackupAt,
     /** null, or why the last write to the monthly archive failed. */
     archiveError: () => archiveError,
     /**
