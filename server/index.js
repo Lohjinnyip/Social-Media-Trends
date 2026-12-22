@@ -20,6 +20,7 @@ import { createApifySettings, estimate as apifyEstimate } from './apifySettings.
 import { apifyUsage } from './providers/apify.js';
 import { pullDays } from './pullDays.js';
 import { createGistBackup } from './providers/gistBackup.js';
+import { createPictures, PIC_ID } from './pictures.js';
 import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLikeVideos, isShown, IMPORT_TYPES, BOOKMARK_VERSION, myDay, tagOf, cleanTag, CATEGORIES } from './providers/tiktokImport.js';
 import { scoreVideo } from './providers/util.js';
 import { createTrendMoves, MOVE_TYPES, itemKey } from './trendMoves.js';
@@ -33,6 +34,15 @@ const CACHE_FILE = process.env.CACHE_FILE || path.join(ROOT, 'data', 'cache.json
 const IMPORT_FILE = process.env.TIKTOK_IMPORT_FILE || path.join(ROOT, 'data', 'tiktok-import.json');
 // Lists you send from TikTok Creative Center with the "Send to Social Pulse" bookmark.
 const backup = createGistBackup(config.importBackup);
+// Small copies of Instagram's and Facebook's card pictures, which outlive their CDN links (pictures.js).
+const pictures = createPictures({
+  dir: path.join(path.dirname(CACHE_FILE), 'pictures'),
+  gist: backup?.pictures || null,
+  fetchImage: (url) => fetchImage(url),
+  myDay: (iso) => myDay(iso),
+});
+/** A video with `pic` (the server's copy of its picture) when there is one. */
+const withPic = (v) => (v && pictures.has(v.id) ? { ...v, pic: `/api/pic/${encodeURIComponent(v.id)}` } : v);
 const imports = createImportStore(IMPORT_FILE, backup);
 // The ⚙ Apify settings changed in the dashboard (kept with the imports, so the backup has them).
 const apifySettings = createApifySettings(imports);
@@ -108,6 +118,32 @@ function logDay(name, payload, at, save = true) {
   imports.setPlatformDays(days, now).catch((e) => console.error(`[${name}] could not keep the day's videos:`, e.message));
 }
 
+/** Copies the pictures of these [videos, pulled at] lists (pictures.js), then lets open pages know. */
+function keepPictures(lists) {
+  (async () => {
+    let added = 0;
+    for (const [videos, at] of lists) if (videos?.length && at) added += await pictures.add(videos, at);
+    if (added) {
+      console.log(`[pictures] kept ${added} more card pictures`);
+      savedPictures();
+      broadcast();
+    }
+  })().catch((e) => console.error('[pictures] could not keep pictures:', e.message));
+}
+/** Saved Instagram and Facebook videos keep their pictures while saved; one saved before its copy was made gets one now. */
+function savedPictures() {
+  const vids = imports.watch().filter((w) => w.kind === 'video' && PIC_ID.test(w.key));
+  pictures.setSaved(vids.map((w) => w.key));
+  const missing = vids.filter((w) => !pictures.has(w.key) && w.video).map((w) => ({ ...w.video, id: w.key }));
+  if (missing.length) {
+    pictures.add(missing).then((n) => {
+      if (!n) return;
+      pictures.setSaved(vids.map((w) => w.key));
+      broadcast();
+    }).catch(() => {});
+  }
+}
+
 async function refresh(name) {
   const src = SOURCES[name];
   const d = data[name];
@@ -129,6 +165,7 @@ async function refresh(name) {
     // Instagram's and Facebook's posts also go into the week's log (top posts, how each hashtag and account did).
     const log = LOGGED.includes(name) ? (l) => addPull(l, name, d.payload, d.updatedAt) : null;
     if (src.paid) imports.setPaid(name, { payload: d.payload, updatedAt: d.updatedAt }, log).catch((e) => console.error(`[${name}] could not keep the result:`, e.message));
+    if (LOGGED.includes(name)) keepPictures([[d.payload?.videos, d.updatedAt]]);
   } catch (e) {
     d.error = e.message;
     d.fails = (d.fails || 0) + 1;
@@ -351,7 +388,7 @@ function withEarlier(name) {
 }
 
 /** Every video the dashboard has, by platform, including ones removed from view by hand. */
-const everyVideo = () => ({ tiktok: [...videosOf('tiktok'), ...importedVideos()], instagram: withEarlier('instagram'), facebook: withEarlier('facebook'), youtube: videosOf('youtube') });
+const everyVideo = () => ({ tiktok: [...videosOf('tiktok'), ...importedVideos()], instagram: withEarlier('instagram').map(withPic), facebook: withEarlier('facebook').map(withPic), youtube: videosOf('youtube') });
 
 function snapshot() {
   const all = everyVideo();
@@ -405,7 +442,7 @@ function snapshot() {
 /** The watchlist, each with the lists whose newest pull dropped it (where it was on the pull before). */
 function watchStatus() {
   return imports.watch().map((w) => {
-    if (w.kind === 'video') return w;
+    if (w.kind === 'video') return pictures.has(w.key) && w.video ? { ...w, video: { ...w.video, pic: `/api/pic/${encodeURIComponent(w.key)}` } } : w;
     const dropped = w.kind === 'sound'
       ? (w.hist ? moves.droppedFrom('songs', w.hist).map((tag) => ({ type: 'songs', tag })) : [])
       : ['hashtags', 'topics'].flatMap((type) => moves.droppedFrom(type, w.key).map((tag) => ({ type, tag })));
@@ -662,7 +699,9 @@ const backupLists = (st) => {
 // newest numbers (saved to GitHub only every few hours); older days come from the saved copy.
 const backupPlatforms = (st, day) => {
   const mine = dayRecord(imports.get(), day, myDay);
-  return Object.keys(mine).length ? mine : dayRecord(st, day, myDay);
+  const out = Object.keys(mine).length ? mine : dayRecord(st, day, myDay);
+  for (const p of LOGGED) if (out[p]?.videos) out[p] = { ...out[p], videos: out[p].videos.map(withPic) };
+  return out;
 };
 const backupState = () => ({ status: imports.backupStatus(), lastBackup: imports.lastBackup(), archive: imports.archiveError() ? 'failed' : 'ok' });
 let backupDays = null; // { at, days: [{ day, version?, savedAt?, raw? }] }
@@ -816,6 +855,7 @@ app.post('/api/watch', express.json({ limit: '24kb' }), requireRefreshPassword, 
     }
   }
   await imports.setWatch(list);
+  savedPictures();
   broadcast();
   res.json({ on, count: list.length });
 });
@@ -904,6 +944,34 @@ const allowedHost = (h) => MEDIA_HOSTS.some((d) => h === d || h.endsWith(`.${d}`
 const IG_PICTURE = /^\/(p|reel|tv)\/[\w-]+\/media\/?$/;
 const allowedMedia = (u) => allowedHost(u.hostname) || (u.hostname === 'www.instagram.com' && IG_PICTURE.test(u.pathname));
 
+/** A picture's bytes for pictures.js (only from the media hosts, at most 8 MB), or null. */
+async function fetchImage(url) {
+  let target = new URL(url);
+  for (let hop = 0; hop < 4; hop++) {
+    if (target.protocol !== 'https:' || !allowedMedia(target)) return null;
+    const res = await fetch(target, { redirect: 'manual', headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'image/jpeg,image/webp,image/*' }, signal: AbortSignal.timeout(15_000) });
+    if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
+      res.body?.cancel();
+      target = new URL(res.headers.get('location'), target);
+      continue;
+    }
+    if (!res.ok || !String(res.headers.get('content-type') || '').startsWith('image/') || Number(res.headers.get('content-length')) > 8e6) {
+      res.body?.cancel();
+      return null;
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    return buf.length <= 8e6 ? buf : null;
+  }
+  return null;
+}
+
+// The server's copies of the card pictures (pictures.js). Each id names one post, so it's cached for a week.
+app.get('/api/pic/:id', (req, res) => {
+  const buf = PIC_ID.test(req.params.id) && pictures.get(req.params.id);
+  if (!buf) return res.status(404).end();
+  res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=604800' }).end(buf);
+});
+
 // Links the CDN said are gone (expired or removed): answered at once for 6 hours instead of asking again.
 const GONE = [403, 404, 410];
 const GONE_MS = 6 * 3600_000;
@@ -987,6 +1055,15 @@ for (const name of DAY_PLATFORMS) {
   const d = data[name];
   if (d.updatedAt && d.payload && myDay(d.updatedAt) === myDay(new Date().toISOString())) logDay(name, d.payload, d.updatedAt, false);
 }
+// Card pictures: the kept ones, then copies of any still missing while their links work (in the background).
+pictures.load().then(() => {
+  savedPictures();
+  const days = imports.platformDays();
+  keepPictures([
+    ...LOGGED.map((p) => [data[p].payload?.videos, data[p].updatedAt]),
+    ...Object.entries(days).flatMap(([day, rec]) => LOGGED.map((p) => [rec[p]?.videos, rec[p]?.at || `${day}T04:00:00Z`])),
+  ]);
+}).catch((e) => console.error('[pictures] could not load:', e.message));
 // In the background: reading earlier days from GitHub shouldn't hold up startup.
 moves.run().then(() => history.weekly()).catch((e) => console.error('[history] could not read the archive:', e.message));
 schedule();
@@ -998,12 +1075,22 @@ app.listen(config.port, () => {
   console.log();
 });
 
+// Keeps the site awake on Render's free plan, which stops it after 15 minutes without a visit: the 9:00 am pulls then
+// run on time, and the first visit doesn't wait 30-50 s for it to start. A visit to its own public address every
+// 10 minutes counts. Render sets RENDER_EXTERNAL_URL; KEEP_AWAKE=off turns this off. One site awake all month uses
+// about 744 of Render's 750 free hours a month (shared by every free service on the account).
+if (process.env.RENDER_EXTERNAL_URL && process.env.KEEP_AWAKE !== 'off') {
+  const ping = () => fetch(new URL('/healthz', process.env.RENDER_EXTERNAL_URL), { signal: AbortSignal.timeout(30_000) }).then((r) => r.body?.cancel()).catch(() => {});
+  setInterval(ping, 10 * 60_000).unref();
+  console.log('[keep awake] visiting itself every 10 minutes');
+}
+
 // Render stops the server (a new deploy, or sleep) with SIGTERM and allows 30 seconds: finish the
 // background copy to GitHub first, so a list imported just before isn't lost.
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.once(sig, async () => {
     console.log(`\n${sig}: finishing the backup before stopping…`);
-    await Promise.race([imports.flush(), new Promise((r) => setTimeout(r, 25_000))]);
+    await Promise.race([Promise.all([imports.flush(), pictures.flush().catch(() => {})]), new Promise((r) => setTimeout(r, 25_000))]);
     process.exit(0);
   });
 }

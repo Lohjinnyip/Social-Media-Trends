@@ -471,8 +471,9 @@ function videoCard(v, i, saved, opts = {}) {
   const soundHtml = s
     ? `<a class="soundchip ${s.original ? 'original' : ''}" href="${esc(s.url || v.url)}" target="_blank" rel="noopener" title="${esc(s.title)}${s.author ? ' · ' + esc(s.author) : ''}">${s.original ? '🎙' : '♪'} <span>${esc(s.title)}${s.author ? ' · ' + esc(s.author) : ''}</span></a>`
     : '';
-  const thumb = media(v.thumbnail) || media(igPicture(v));
-  const thumbFallback = v.thumbnailFallback || (v.thumbnail && igPicture(v) !== v.thumbnail ? igPicture(v) : '');
+  // pic: the server's own small copy (Instagram and Facebook), which outlives the CDN link; that link is then the fallback.
+  const thumb = v.pic || media(v.thumbnail) || media(igPicture(v));
+  const thumbFallback = v.pic ? v.thumbnail || igPicture(v) || '' : v.thumbnailFallback || (v.thumbnail && igPicture(v) !== v.thumbnail ? igPicture(v) : '');
   return `<article class="vcard${opts.faded ? ' faded' : ''}"${opts.faded ? ` title="${esc(opts.faded)}"` : ''}>
     <a class="thumb" href="${esc(v.url)}" target="_blank" rel="noopener"${embedOf(v) || directVideo(v) ? ` data-play="${esc(v.id)}" title="Play here (Ctrl+click opens ${PLATFORM_NAMES[v.platform]})"` : ''}>
       ${thumb ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(thumb)}" data-fb="${esc(media(thumbFallback))}" alt="" onerror="if (this.dataset.fb) { this.src = this.dataset.fb; this.dataset.fb = ''; } else this.remove()">` : ''}
@@ -1745,8 +1746,11 @@ function renderWatch() {
   // Saved videos, newest saved first: the newest numbers while the video is still trending, else the saved copy.
   $('#savedPanel').hidden = !savedAll.length && role === 'viewer';
   $('#savedCount').textContent = saved.length ? `· ${saved.length}` : '';
+  // 48 at a time, with "Show all" (hundreds of cards slow a phone down).
+  const savedKey = `saved:${p}`;
+  $('#savedMore').innerHTML = moreBtn(savedKey, saved.length, 48);
   $('#savedVideos').innerHTML = saved.length
-    ? saved.map((w, i) => {
+    ? capped(savedKey, saved, 48).map((w, i) => {
       const live = liveVideo(w.key);
       return videoCard(live || findVideo(w.key), i, { at: w.at, live: !!live });
     }).join('')

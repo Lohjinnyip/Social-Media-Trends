@@ -20,7 +20,7 @@
     </div>
     <nav class="tabs" id="tabs" role="tablist">
       <button data-tab="social" class="on" role="tab">Videos</button>
-      <button data-tab="trends" role="tab">Trends &amp; News</button>
+      <button data-tab="trends" role="tab" title="Trends &amp; News">Trends<span class="tab-long"> &amp; News</span></button>
       <button data-tab="watch" role="tab" id="watchTab">👀 Watching <span class="tab-count" id="watchTabCount"></span></button>
       <button data-tab="backup" role="tab" title="What the backup keeps, day by day">📦 Backup</button>
     </nav>
@@ -138,6 +138,7 @@
     <div class="panel" id="savedPanel">
       <div class="panel-head"><h2>⭐ Saved videos <span class="muted" id="savedCount"></span></h2></div>
       <div id="savedVideos" class="video-grid"></div>
+      <div id="savedMore" class="bk-more"></div>
     </div>
     <div class="panel" id="watchPanel">
       <div class="panel-head"><h2>👀 Hashtags, topics &amp; sounds <span class="muted" id="watchCount"></span></h2>

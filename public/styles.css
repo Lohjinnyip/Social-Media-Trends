@@ -204,6 +204,9 @@ dialog.pw p { min-height: 1.3em; margin: 6px 0; font-size: 13px; }
 .tabs button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .25); }
 .view[hidden] { display: none; }
 .tabs button[hidden] { display: none; }
+.tabs button { white-space: nowrap; }
+/* Phones: "Trends & News" becomes "Trends" and the tabs pack closer, so all four stay on one line. */
+@media (max-width: 600px) { .tabs .tab-long { display: none; } .tabs button { padding: 7px 10px; } }
 .tab-count { font-size: 11.5px; color: var(--accent); font-variant-numeric: tabular-nums; }
 .tab-count:empty { display: none; }
 

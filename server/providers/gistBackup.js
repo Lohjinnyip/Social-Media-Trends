@@ -12,13 +12,17 @@ const FILE = 'tiktok-import.json';
 // account: its titles read "Social Pulse (local): …", so neither finds, nor writes into, the other's.
 const titles = (name) => {
   const who = name ? `Social Pulse (${name})` : 'Social Pulse';
-  return { DESCRIPTION: `${who}: TikTok imports (backup kept by the dashboard)`, ARCHIVE: `${who}: TikTok imports archive · ` };
+  return {
+    DESCRIPTION: `${who}: TikTok imports (backup kept by the dashboard)`,
+    ARCHIVE: `${who}: TikTok imports archive · `,
+    PICTURES: `${who}: card pictures (kept by the dashboard)`,
+  };
 };
 const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.json$/;
 
 export function createGistBackup({ token, gistId, apiUrl, name } = {}) {
   if (!token) return null;
-  const { DESCRIPTION, ARCHIVE } = titles(name);
+  const { DESCRIPTION, ARCHIVE, PICTURES } = titles(name);
   const API = apiUrl || 'https://api.github.com';
   let id = gistId || null;
   // Old versions never change, so each is fetched once. Only the last 12 read are kept (a day is a few MB in memory).
@@ -86,7 +90,55 @@ export function createGistBackup({ token, gistId, apiUrl, name } = {}) {
     return out.sort((a, b) => b.day.localeCompare(a.day));
   }
 
+  // The card pictures' gist (server/pictures.js): its own gist, so the main backup stays small.
+  let picturesId = null;
+  // Its file names: GitHub refuses to remove a file the gist doesn't have.
+  const pictureFiles = new Set();
+  async function findPictures() {
+    if (picturesId) return picturesId;
+    for (let page = 1; page <= 10; page++) {
+      const list = await (await call('GET', `/gists?per_page=100&page=${page}`)).json();
+      const hit = list.find((g) => g.description === PICTURES);
+      if (hit) {
+        for (const n of Object.keys(hit.files || {})) pictureFiles.add(n);
+        return (picturesId = hit.id);
+      }
+      if (list.length < 100) break;
+    }
+    return null;
+  }
+
   return {
+    pictures: {
+      /** Every file of the pictures gist: { name: text }, or {} if there is none yet. */
+      async load() {
+        if (!(await findPictures())) return {};
+        const gist = await (await call('GET', `/gists/${picturesId}`)).json();
+        const out = {};
+        for (const f of Object.values(gist.files || {})) {
+          // Files over ~1 MB come back truncated; those are read from their raw address.
+          out[f.filename] = f.truncated || f.content == null ? await (await call('GET', f.raw_url)).text() : f.content;
+        }
+        return out;
+      },
+      /** Writes files ({ name: text }) and removes others ({ name: null }) in one update, making the gist if needed. */
+      async save(files) {
+        const found = await findPictures();
+        const body = Object.fromEntries(Object.entries(files)
+          .filter(([k, v]) => v != null || (found && pictureFiles.has(k)))
+          .map(([k, v]) => [k, v == null ? null : { content: v }]));
+        if (!Object.keys(body).length) return;
+        const done = () => { for (const [k, v] of Object.entries(body)) v ? pictureFiles.add(k) : pictureFiles.delete(k); };
+        if (found) {
+          (await call('PATCH', `/gists/${picturesId}`, { files: body })).body?.cancel();
+          return done();
+        }
+        const created = await (await call('POST', '/gists', { description: PICTURES, public: false, files: body })).json();
+        picturesId = created.id;
+        done();
+        console.log(`[pictures] created a private gist for the card pictures (${picturesId})`);
+      },
+    },
     /** The saved imports, or null if there is no backup yet. */
     async load() {
       return (await this.info())?.state ?? null;
