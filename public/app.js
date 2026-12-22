@@ -973,15 +973,30 @@ function bkCardOpts(v, i, p) {
 }
 const bkChips = (key, items) => `<div class="tags">${capped(key, items, 30).map((h) =>
   `<a class="htag official${watching('tag', h.name) ? ' watched' : ''}" target="_blank" rel="noopener" data-item="tag" data-key="${esc(h.name)}" title="${esc([h.category !== h.name && h.category, 'Click for its history and ☆ Watch · Ctrl+click opens TikTok'].filter(Boolean).join(' · '))}" href="https://www.tiktok.com/tag/${encodeURIComponent(h.name)}">${watching('tag', h.name) ? '<i class="star-on">★</i>' : ''}#${esc(h.name)}${h.posts ? `<small>${fmt(h.posts)} posts</small>` : h.views ? `<small>${fmt(h.views)} views</small>` : ''}</a>`).join('')}${moreBtn(key, items.length, 30)}</div>`;
-/** Topics or hashtags: one group per TikTok One category (tag) when the day has several. */
+/**
+ * Topics or hashtags: one group per TikTok One category (tag) when the day has several.
+ * Each group is folded to one line (its name, count and top three) until clicked; it stays open
+ * through live updates until the page is reloaded (the `opened` set, like "Show all").
+ */
 function bkTagged(type, items) {
   const tags = [...new Set(items.map((h) => h.tag || ''))];
   if (tags.length < 2) return bkChips(`bk:${type}:${bk.day}`, items);
-  return tags.map((t) => {
+  return `<div class="bk-folds">${tags.map((t) => {
     const list = items.filter((h) => (h.tag || '') === t);
-    return `<div class="tag-head">🏷 ${esc(t || 'No tag')} <span class="muted">· ${list.length}</span></div>${bkChips(`bk:${type}:${bk.day}:${t}`, list)}`;
-  }).join('');
+    const key = `bk:${type}:${bk.day}:${t}`;
+    const top = list.slice(0, 3).map((h) => `#${esc(h.name)}`).join(' · ');
+    return `<details class="bk-fold" data-fold="${esc(key)}"${opened.has(`fold:${key}`) ? ' open' : ''}>
+      <summary><b>🏷 ${esc(t || 'No tag')}</b> <span class="muted">· ${list.length}</span><span class="bk-top">${top}</span></summary>
+      ${bkChips(key, list)}</details>`;
+  }).join('')}</div>`;
 }
+// Remembers which category groups are open (toggle doesn't bubble, so it's caught on the way down).
+document.addEventListener('toggle', (e) => {
+  const key = e.target?.dataset?.fold;
+  if (!key) return;
+  if (e.target.open) opened.add(`fold:${key}`);
+  else opened.delete(`fold:${key}`);
+}, true);
 /** Songs, YouTube's music chart and creators: rows like the Sounds panel. */
 const bkRows = (key, items, row) => `<div class="sound-list bk-list">${capped(key, items, 20).map(row).join('')}${moreBtn(key, items.length, 20)}</div>`;
 const bkSong = (s, i) => {

@@ -556,4 +556,15 @@ dialog.apify { width: min(680px, 96vw); max-height: 92vh; }
 .bk-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; align-items: start; }
 .bk-lists:empty { display: none; }
 .bk-list { max-height: none; }
+/* Topic and hashtag categories, folded to one line each until clicked. */
+.bk-folds { display: flex; flex-direction: column; gap: 6px; }
+.bk-fold { border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.bk-fold > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 6px; padding: 9px 12px; font-size: 13px; min-width: 0; }
+.bk-fold > summary::-webkit-details-marker { display: none; }
+.bk-fold > summary::before { content: '▸'; color: var(--muted); transition: transform .15s; }
+.bk-fold[open] > summary::before { transform: rotate(90deg); }
+.bk-fold > summary:hover { background: var(--hover, rgba(127,127,127,.08)); border-radius: 10px; }
+.bk-top { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 60%; }
+.bk-fold[open] .bk-top { visibility: hidden; }
+.bk-fold > .tags { padding: 0 12px 12px; }
 .vcard.faded { opacity: .45; }
