@@ -1077,12 +1077,24 @@ app.listen(config.port, () => {
 
 // Keeps the site awake on Render's free plan, which stops it after 15 minutes without a visit: the 9:00 am pulls then
 // run on time, and the first visit doesn't wait 30-50 s for it to start. A visit to its own public address every
-// 10 minutes counts. Render sets RENDER_EXTERNAL_URL; KEEP_AWAKE=off turns this off. One site awake all month uses
-// about 744 of Render's 750 free hours a month (shared by every free service on the account).
+// 10 minutes counts. Render sets RENDER_EXTERNAL_URL; KEEP_AWAKE=off turns this off.
+// Only during KEEP_AWAKE_HOURS (Malaysia time, default 7-1: 7 am to 1 am), so it sleeps overnight and uses about
+// 560 of Render's 750 free hours a month (shared by every free service on the account) instead of all of them.
+// A sleeping server can't wake itself: .github/workflows/wake.yml visits it at about 7 am, and any visit wakes it too.
+export function awakeHours(spec = '7-1') {
+  const m = /^\s*(\d{1,2})\s*-\s*(\d{1,2})\s*$/.exec(spec || '');
+  const [from, to] = m && +m[1] < 24 && +m[2] <= 24 ? [+m[1], +m[2] % 24] : [7, 1];
+  // Malaysia has no daylight saving: always UTC+8.
+  return (now = Date.now()) => {
+    const h = new Date(now + 8 * 3600_000).getUTCHours();
+    return from === to || (from < to ? h >= from && h < to : h >= from || h < to);
+  };
+}
 if (process.env.RENDER_EXTERNAL_URL && process.env.KEEP_AWAKE !== 'off') {
-  const ping = () => fetch(new URL('/healthz', process.env.RENDER_EXTERNAL_URL), { signal: AbortSignal.timeout(30_000) }).then((r) => r.body?.cancel()).catch(() => {});
+  const awake = awakeHours(process.env.KEEP_AWAKE_HOURS);
+  const ping = () => awake() && fetch(new URL('/healthz', process.env.RENDER_EXTERNAL_URL), { signal: AbortSignal.timeout(30_000) }).then((r) => r.body?.cancel()).catch(() => {});
   setInterval(ping, 10 * 60_000).unref();
-  console.log('[keep awake] visiting itself every 10 minutes');
+  console.log(`[keep awake] visiting itself every 10 minutes, ${process.env.KEEP_AWAKE_HOURS || '7-1'} Malaysia time`);
 }
 
 // Render stops the server (a new deploy, or sleep) with SIGTERM and allows 30 seconds: finish the
