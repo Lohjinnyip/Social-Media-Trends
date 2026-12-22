@@ -48,8 +48,8 @@ async function fullChart(max, params = {}) {
   } while (pageToken && out.length < max);
   return out.slice(0, max);
 }
-// Trending videos shows the chart's top 50; the rest (up to 200) only count towards the hashtags.
-const SHOWN = 50;
+// Trending videos shows the chart's top 100; the rest (up to 200) only count towards the hashtags.
+const SHOWN = 100;
 const CHART_MAX = 200;
 
 function normalize(it, rank) {

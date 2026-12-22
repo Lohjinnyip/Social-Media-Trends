@@ -556,6 +556,8 @@ dialog.apify { width: min(680px, 96vw); max-height: 92vh; }
 .bk-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; align-items: start; }
 .bk-lists:empty { display: none; }
 .bk-list { max-height: none; }
+/* Instagram and Facebook posts from an earlier pull, filling the list up to about 100. */
+.from-day { color: var(--warn); font-weight: 600; white-space: nowrap; }
 /* Topic and hashtag categories, folded to one line each until clicked. */
 .bk-folds { display: flex; flex-direction: column; gap: 6px; }
 .bk-fold { border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }

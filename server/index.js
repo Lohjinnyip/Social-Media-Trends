@@ -25,7 +25,7 @@ import { scoreVideo } from './providers/util.js';
 import { createTrendMoves, MOVE_TYPES, itemKey } from './trendMoves.js';
 import { createHistory } from './history.js';
 import { addPull, topPosts, sourceReport, currentSources } from './postLog.js';
-import { addToDay, dayRecord, DAY_PLATFORMS } from './dayLog.js';
+import { addToDay, dayRecord, stacked, DAY_PLATFORMS } from './dayLog.js';
 import { createAuth } from './auth.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -300,7 +300,7 @@ function topPerPlatform(sorted, n, per) {
 
 /**
  * The hashtags most used by the dashboard's videos: fetched ones and TikTok videos pulled with the bookmark,
- * plus YouTube's trending chart past the 50 videos shown (up to 200), which count here only.
+ * plus YouTube's trending chart past the 100 videos shown (up to 200), which count here only.
  */
 function aggregateHashtags(videos) {
   const skip = new Set(['fyp', 'foryou', 'foryoupage', 'fypシ', 'viral', 'fy', 'xyzbca', 'trending', 'reels', 'tiktok']);
@@ -338,8 +338,20 @@ function importedVideos() {
   return [...byId.values()];
 }
 
+/**
+ * Instagram's or Facebook's newest pull, with posts from the pulls of the last few days under it when it brought
+ * fewer than about 100 (dayLog.js: stacked). The earlier ones carry `fromDay`, the day they were pulled.
+ */
+function withEarlier(name) {
+  const latest = videosOf(name);
+  const at = data[name].updatedAt;
+  if (!at) return latest;
+  const older = stacked(imports.platformDays(), name, new Set(latest.map((v) => v.id)), myDay(at), latest.length);
+  return older.length ? [...latest, ...older.map((v) => scoreVideo({ ...v, stats: { ...v.stats } }))] : latest;
+}
+
 /** Every video the dashboard has, by platform, including ones removed from view by hand. */
-const everyVideo = () => ({ tiktok: [...videosOf('tiktok'), ...importedVideos()], instagram: videosOf('instagram'), facebook: videosOf('facebook'), youtube: videosOf('youtube') });
+const everyVideo = () => ({ tiktok: [...videosOf('tiktok'), ...importedVideos()], instagram: withEarlier('instagram'), facebook: withEarlier('facebook'), youtube: videosOf('youtube') });
 
 function snapshot() {
   const all = everyVideo();

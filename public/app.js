@@ -221,7 +221,10 @@ function allVideos() {
     likes: (a, b) => b.stats.likes - a.stats.likes,
     newest: (a, b) => Date.parse(b.postedAt || 0) - Date.parse(a.postedAt || 0),
   };
-  return list.sort(sorters[ui.sort]);
+  // Instagram's and Facebook's posts from earlier pulls (fromDay, added when the newest pull is short) go after
+  // the newest pull's, newest day first; the sort applies within each day.
+  const pulled = (x) => x.fromDay || '9999';
+  return list.sort((a, b) => pulled(b).localeCompare(pulled(a)) || sorters[ui.sort](a, b));
 }
 
 function setupCard() {
@@ -449,13 +452,22 @@ function findVideo(id) {
  * A video card. `saved` is its entry in the watchlist when drawn in the Watching tab ({ at, live }).
  * `opts` (the 📦 Backup tab): rank (the place shown), foot (the footer's text), faded (why it's faded).
  */
+/** "Today", "Yesterday" or "Sat 19 Dec": the day an earlier pull was made. */
+function pulledOn(day) {
+  const kl = (d) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
+  if (day === kl(new Date())) return 'Today';
+  if (day === kl(new Date(Date.now() - 864e5))) return 'Yesterday';
+  return new Date(`${day}T12:00:00+08:00`).toLocaleDateString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', weekday: 'short', day: 'numeric', month: 'short' });
+}
 function videoCard(v, i, saved, opts = {}) {
   const s = v.sound;
   const on = watching('video', v.id);
   const saveBtn = `<button type="button" class="vsave${on ? ' on' : ''}" data-save-video="${esc(v.id)}" title="${on ? 'Saved in 👀 Watching: click to remove it' : 'Keep this video in 👀 Watching, even after it drops out of the trending lists'}">${on ? '★ Saved' : '☆ Save'}</button>`;
   const when = opts.foot ? opts.foot : saved
     ? `<span title="${saved.live ? 'Still in the trending videos: these are its newest numbers' : 'No longer in the trending videos: these are its numbers from when it was saved'}">Saved ${ago(saved.at) || ''}${saved.live ? ' · 🔥 trending' : ''}</span>`
-    : `<span>${ago(v.postedAt)}</span>${v.velocity ? `<span class="velocity">🔥 ${fmt(v.velocity)}/hr</span>` : ''}`;
+    : v.fromDay
+      ? `<span class="from-day" title="From the ${esc(pulledOn(v.fromDay))} pull: the newest pull brought fewer than 100, so the last few days' posts fill the list. Its numbers are from then.">📅 ${esc(pulledOn(v.fromDay))}</span><span>${ago(v.postedAt)}</span>`
+      : `<span>${ago(v.postedAt)}</span>${v.velocity ? `<span class="velocity">🔥 ${fmt(v.velocity)}/hr</span>` : ''}`;
   const soundHtml = s
     ? `<a class="soundchip ${s.original ? 'original' : ''}" href="${esc(s.url || v.url)}" target="_blank" rel="noopener" title="${esc(s.title)}${s.author ? ' · ' + esc(s.author) : ''}">${s.original ? '🎙' : '♪'} <span>${esc(s.title)}${s.author ? ' · ' + esc(s.author) : ''}</span></a>`
     : '';
