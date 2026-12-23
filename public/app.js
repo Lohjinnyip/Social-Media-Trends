@@ -872,7 +872,15 @@ function connect() {
     loadState();
   });
   es.onopen = () => { live.className = 'live'; live.querySelector('span').textContent = 'Live'; };
-  es.onerror = () => { live.className = 'live off'; live.querySelector('span').textContent = 'Reconnecting…'; };
+  es.onerror = () => {
+    live.className = 'live off';
+    live.querySelector('span').textContent = 'Reconnecting…';
+    // The browser gives up when the server refuses the stream (signed out, a share link turned off) or answers
+    // with an error page (Render while it wakes up). Ask for the state (a refused one goes to the sign-in page)
+    // and connect again in 10 s.
+    if (es.readyState !== EventSource.CLOSED) return;
+    setTimeout(() => { sync.want += 1; loadState(); connect(); }, 10_000);
+  };
 }
 
 // ── Controls ─────────────────────────────────────────────────────────

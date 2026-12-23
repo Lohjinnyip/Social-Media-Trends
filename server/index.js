@@ -528,6 +528,8 @@ app.get('/api/stream', (req, res) => {
   // Pages from before the "changed" notices don't ask for ?v=2: they still get the whole state.
   const legacy = req.query.v !== '2';
   const set = legacy ? legacyClients : clients;
+  // Whose tab this is: turning a share link off closes its viewers' streams (see endShare).
+  res.share = req.user?.share || null;
   res.write(legacy ? `event: state\ndata: ${JSON.stringify(snapshot())}\n\n` : `event: changed\ndata: {"v":${version}}\n\n`);
   set.add(res);
   const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
@@ -536,6 +538,22 @@ app.get('/api/stream', (req, res) => {
     set.delete(res);
   });
 });
+
+/**
+ * A share link was turned off: its viewers' open tabs are told at once. The notice makes the page ask for the
+ * state again, which is refused now, so it goes to the sign-in page; then the stream is closed.
+ * (Without this a tab left open kept showing what it had until the next change, often minutes later.)
+ */
+function endShare(id) {
+  for (const set of [clients, legacyClients]) {
+    for (const res of set) {
+      if (res.share !== id) continue;
+      if (set === clients) res.write(`event: changed\ndata: {"v":${version + 1}}\n\n`);
+      res.end();
+      set.delete(res);
+    }
+  }
+}
 
 // Manual refreshes spend API quota or money, so they need REFRESH_PASSWORD.
 // Wrong guesses are counted across all visitors, since client IPs can be spoofed.
@@ -916,6 +934,7 @@ app.post('/api/shares/off', express.json({ limit: '2kb' }), auth.ownerOnly, requ
   const left = list.filter((x) => x.id !== req.body?.id);
   if (left.length === list.length) return res.status(404).json({ error: 'That link is already off.' });
   await imports.setShares(left);
+  endShare(req.body.id);
   res.json({ ok: true });
 });
 
