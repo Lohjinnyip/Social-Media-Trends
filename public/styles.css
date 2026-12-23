@@ -106,6 +106,7 @@ h2 { font-size: 15px; margin: 0; letter-spacing: -.01em; }
 .seg.plat { flex-wrap: wrap; }
 .seg.plat button.none:not(.on) { opacity: .45; }
 select { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
+select.on { border-color: var(--accent); color: var(--accent); }
 
 /* Video cards */
 .video-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }

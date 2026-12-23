@@ -37,6 +37,19 @@ function ago(iso) {
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
   return `${Math.floor(s / 86400)}d ago`;
 }
+/**
+ * When a video was posted. TikTok One imports carry no date, but a TikTok video's id starts with its
+ * posting time (the id's top 32 bits are the Unix seconds). Null when unknown (Facebook hashtag results).
+ */
+function postedIso(v) {
+  if (v.postedAt) return v.postedAt;
+  const m = v.platform === 'tiktok' && /^tt_(\d{15,20})$/.exec(v.id || '');
+  if (!m) return null;
+  const ms = Number(BigInt(m[1]) >> 32n) * 1000;
+  return ms > Date.UTC(2016, 0) && ms < Date.now() + 864e5 ? new Date(ms).toISOString() : null;
+}
+const POSTED_DAYS = { week: 7, month: 30 };
+const POSTED_NAMES = { week: 'the past 7 days', month: 'the past 30 days' };
 function until(iso) {
   const s = Math.max(0, (Date.parse(iso) - Date.now()) / 1000);
   if (s < 60) return `${Math.ceil(s)}s`;
@@ -209,17 +222,23 @@ function renderStatus() {
   $('#status').innerHTML = ['tiktok', 'instagram', 'facebook', 'youtube', 'tiktokTrends'].map(statusChip).join('') + importChip() + ['searchTrends', 'news'].map(statusChip).join('');
 }
 
-function allVideos() {
+function allVideos({ anyTime = false } = {}) {
   const v = state.videos;
   let list = ui.platform === 'all' ? PLATFORMS.flatMap((p) => v[p] || []) : [...(v[ui.platform] || [])];
   // A chosen TikTok tag shows only the TikTok videos pulled for it; other platforms are untouched.
   const tag = ttTag();
   if (tag) list = list.filter((x) => x.platform !== 'tiktok' || x.tags?.includes(tag));
+  // 📅 Past 7 / 30 days: only videos posted since then. Undated ones (Facebook hashtag results) stay.
+  const days = !anyTime && POSTED_DAYS[ui.posted];
+  if (days) {
+    const from = Date.now() - days * 864e5;
+    list = list.filter((x) => { const t = postedIso(x); return !t || Date.parse(t) >= from; });
+  }
   const sorters = {
     score: (a, b) => b.score - a.score,
     views: (a, b) => b.stats.views - a.stats.views,
     likes: (a, b) => b.stats.likes - a.stats.likes,
-    newest: (a, b) => Date.parse(b.postedAt || 0) - Date.parse(a.postedAt || 0),
+    newest: (a, b) => Date.parse(postedIso(b) || 0) - Date.parse(postedIso(a) || 0),
   };
   // Instagram's and Facebook's posts from earlier pulls (fromDay, added when the newest pull is short) go after
   // the newest pull's, newest day first; the sort applies within each day.
@@ -466,8 +485,8 @@ function videoCard(v, i, saved, opts = {}) {
   const when = opts.foot ? opts.foot : saved
     ? `<span title="${saved.live ? 'Still in the trending videos: these are its newest numbers' : 'No longer in the trending videos: these are its numbers from when it was saved'}">Saved ${ago(saved.at) || ''}${saved.live ? ' · 🔥 trending' : ''}</span>`
     : v.fromDay
-      ? `<span class="from-day" title="From the ${esc(pulledOn(v.fromDay))} pull: the newest pull brought fewer than 100, so the last few days' posts fill the list. Its numbers are from then.">📅 ${esc(pulledOn(v.fromDay))}</span><span>${ago(v.postedAt)}</span>`
-      : `<span>${ago(v.postedAt)}</span>${v.velocity ? `<span class="velocity">🔥 ${fmt(v.velocity)}/hr</span>` : ''}`;
+      ? `<span class="from-day" title="From the ${esc(pulledOn(v.fromDay))} pull: the newest pull brought fewer than 100, so the last few days' posts fill the list. Its numbers are from then.">📅 ${esc(pulledOn(v.fromDay))}</span><span>${ago(postedIso(v))}</span>`
+      : `<span>${ago(postedIso(v))}</span>${v.velocity ? `<span class="velocity">🔥 ${fmt(v.velocity)}/hr</span>` : ''}`;
   const soundHtml = s
     ? `<a class="soundchip ${s.original ? 'original' : ''}" href="${esc(s.url || v.url)}" target="_blank" rel="noopener" title="${esc(s.title)}${s.author ? ' · ' + esc(s.author) : ''}">${s.original ? '🎙' : '♪'} <span>${esc(s.title)}${s.author ? ' · ' + esc(s.author) : ''}</span></a>`
     : '';
@@ -505,7 +524,7 @@ function removable() {
   const tag = ttTag();
   const list = tag ? allVideos().filter((v) => v.platform === 'tiktok') : allVideos();
   const where = tag ? `TikTok videos tagged "${tag}"` : ui.platform === 'all' ? 'videos (all platforms)' : `${PLATFORM_NAMES[ui.platform]} videos`;
-  return { list, where };
+  return { list, where: POSTED_DAYS[ui.posted] ? `${where} posted in ${POSTED_NAMES[ui.posted]}` : where };
 }
 
 function renderVideos() {
@@ -523,9 +542,14 @@ function renderVideos() {
   $('#untagBtn').title = `Take the tag "${ttTag()}" off its pulls (videos, topics, hashtags, songs). Nothing is deleted. Needs the refresh password.`;
   const anyConnected = PLATFORMS.some((k) => state.providers[k]?.connected);
   const list = allVideos();
-  $('#videoCount').textContent = list.length ? `· ${list.length}` : '';
+  const total = POSTED_DAYS[ui.posted] ? allVideos({ anyTime: true }).length : list.length;
+  $('#videoCount').textContent = total > list.length ? `· ${list.length} of ${total}` : list.length ? `· ${list.length}` : '';
+  $('#postedSel').classList.toggle('on', !!POSTED_DAYS[ui.posted]);
   // Imported TikTok videos show even when no video source is connected.
-  if (!anyConnected && !list.length) return ($('#videos').innerHTML = setupCard());
+  if (!anyConnected && !total) return ($('#videos').innerHTML = setupCard());
+  if (!list.length && total) {
+    return ($('#videos').innerHTML = `<div class="empty" style="grid-column:1/-1">None of these ${total} videos were posted in ${POSTED_NAMES[ui.posted]}.<br><button type="button" class="btn" data-posted-any>📅 Show any time</button></div>`);
+  }
   if (!list.length) {
     const platforms = ui.platform === 'all' ? PLATFORMS : [ui.platform];
     const running = platforms.some((k) => state.sources[k].running);
@@ -922,6 +946,10 @@ $('#news').addEventListener('click', (e) => {
 });
 $('#sortBy').value = ui.sort;
 $('#sortBy').addEventListener('change', (e) => { ui.sort = e.target.value; saveUi(); render(); });
+const setPosted = (v) => { ui.posted = POSTED_DAYS[v] ? v : 'any'; $('#postedSel').value = ui.posted; saveUi(); render(); };
+$('#postedSel').value = POSTED_DAYS[ui.posted] ? ui.posted : 'any';
+$('#postedSel').addEventListener('change', (e) => setPosted(e.target.value));
+$('#videos').addEventListener('click', (e) => { if (e.target.closest('[data-posted-any]')) setPosted('any'); });
 $('#ttTagSel').addEventListener('change', (e) => setTtTag(e.target.value));
 $('#hashtags').addEventListener('click', (e) => { const b = e.target.closest('[data-tttag]'); if (b) setTtTag(b.dataset.tttag); });
 
