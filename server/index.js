@@ -13,7 +13,7 @@ import { fetchNews } from './providers/news.js';
 import { fetchTikTokVideos, fetchTikTokTrends, tiktokStatus } from './providers/tiktok.js';
 import { fetchInstagramVideos, instagramStatus } from './providers/instagram.js';
 import { fetchFacebookVideos, facebookStatus } from './providers/facebook.js';
-import { fetchYouTube, youtubeStatus } from './providers/youtube.js';
+import { fetchYouTube, youtubeStatus, setYouTubeFollows } from './providers/youtube.js';
 import { fetchSearchTrends } from './providers/searchTrends.js';
 import { costSummary } from './cost.js';
 import { createApifySettings, estimate as apifyEstimate } from './apifySettings.js';
@@ -22,7 +22,7 @@ import { pullDays } from './pullDays.js';
 import { createGistBackup } from './providers/gistBackup.js';
 import { createPictures, PIC_ID } from './pictures.js';
 import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLikeVideos, isShown, IMPORT_TYPES, BOOKMARK_VERSION, myDay, tagOf, cleanTag, CATEGORIES } from './providers/tiktokImport.js';
-import { scoreVideo } from './providers/util.js';
+import { scoreVideo, accountKey } from './providers/util.js';
 import { createTrendMoves, MOVE_TYPES, itemKey } from './trendMoves.js';
 import { createHistory } from './history.js';
 import { addPull, topPosts, sourceReport, currentSources, foundAccounts } from './postLog.js';
@@ -387,8 +387,22 @@ function withEarlier(name) {
   return older.length ? [...latest, ...older.map((v) => scoreVideo({ ...v, stats: { ...v.stats } }))] : latest;
 }
 
+/** Instagram's and Facebook's posts carry where they came from (source: '#viralmalaysia' or '@worldofbuzz'), for the 🏷 menu. */
+function withSource(name) {
+  const posts = imports.postLog()[name]?.posts || {};
+  return (v) => (posts[v.id]?.via ? { ...v, source: posts[v.id].via } : v);
+}
+/** YouTube's chart, then the followed channels' newest uploads that aren't in it. */
+function youtubeVideos() {
+  const chart = videosOf('youtube');
+  const have = new Set(chart.map((v) => v.id));
+  const ids = new Set(imports.follows().youtube.map((c) => c.id));
+  const followed = (data.youtube.payload?.followed || []).filter((v) => !have.has(v.id) && ids.has(v.author?.url?.split('/channel/')[1]));
+  return [...chart, ...followed.map((v) => scoreVideo({ ...v, stats: { ...v.stats } }))];
+}
+
 /** Every video the dashboard has, by platform, including ones removed from view by hand. */
-const everyVideo = () => ({ tiktok: [...videosOf('tiktok'), ...importedVideos()], instagram: withEarlier('instagram').map(withPic), facebook: withEarlier('facebook').map(withPic), youtube: videosOf('youtube') });
+const everyVideo = () => ({ tiktok: [...videosOf('tiktok'), ...importedVideos()], instagram: withEarlier('instagram').map(withPic).map(withSource('instagram')), facebook: withEarlier('facebook').map(withPic).map(withSource('facebook')), youtube: youtubeVideos() });
 
 function snapshot() {
   const all = everyVideo();
@@ -436,6 +450,7 @@ function snapshot() {
     sounds: aggregateSounds(videos),
     hashtags: aggregateHashtags(videos),
     watch: watchStatus(),
+    follows: followsView(),
   };
 }
 
@@ -634,6 +649,13 @@ app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPas
       }
     }
     const { items, total, pulls, at } = await imports.save(payload, type, tag);
+    // A creator's own TikTok page (bookmark on tiktok.com/@name): that creator is followed, with when it was pulled.
+    if (payload.creator && items.length) {
+      const f = imports.follows();
+      const old = f.tiktok.find((x) => x.handle === payload.creator);
+      const entry = { handle: payload.creator, name: payload.creatorName || old?.name || payload.creator, at };
+      await imports.setFollows({ ...f, tiktok: [...f.tiktok.filter((x) => x !== old), entry] });
+    }
     if (at) saved.push({ type, at });
     backupDays = null;
     listsChanged();
@@ -647,6 +669,63 @@ app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPas
     res.status(500).json({ error: e.message });
   }
 });
+
+// ── ＋ Follow on a video card ──
+// Instagram and Facebook: the ⚙ Apify account and page lists (pulled on the pull days, at no extra cost: their posts
+// share one total). YouTube: the channel's newest uploads, read with the chart (free). TikTok: a list of creators
+// to pull by hand, with the bookmark on their TikTok page (nothing is pulled by itself).
+const FOLLOW_MAX = { youtube: 20, tiktok: 30 };
+const PAGE_LISTS = { instagram: 'instagram.pages', facebook: 'facebook.pages' };
+app.post('/api/follow', express.json({ limit: '4kb' }), auth.ownerOnly, requireRefreshPassword, async (req, res) => {
+  const platform = req.body?.platform;
+  const on = req.body?.on !== false;
+  const name = str(req.body?.name, 100);
+  let id = str(req.body?.id, 300);
+  try {
+    if (PAGE_LISTS[platform]) {
+      if (platform === 'instagram') id = id?.replace(/^@/, '');
+      const ok = platform === 'instagram' ? /^[\w.]{1,30}$/.test(id || '') : /^https:\/\/(www\.|m\.|web\.)?facebook\.com\/[^\s"<>]+$/.test(id || '');
+      if (!ok) return res.status(400).json({ error: `That ${platform === 'instagram' ? 'account' : 'page'} can't be followed (no ${platform === 'instagram' ? 'username' : 'page link'} on the post).` });
+      const values = apifySettings.view().values;
+      const list = values[PAGE_LISTS[platform]] || [];
+      const key = accountKey(id);
+      const rest = list.filter((x) => accountKey(x) !== key);
+      if (on && rest.length !== list.length) return res.json({ ok: true, follows: followsView() });
+      if (on && rest.length >= apifySettings.view().maxList) {
+        return res.status(400).json({ error: `You follow ${rest.length} ${platform === 'instagram' ? 'Instagram accounts' : 'Facebook pages'} already, the most one pull takes. Remove one in ⚙ Apify first.` });
+      }
+      await apifySettings.save({ ...values, [PAGE_LISTS[platform]]: on ? [...rest, id] : rest });
+      console.log(`[follow] ${platform} ${on ? '+' : '-'} ${id}`);
+    } else if (FOLLOW_MAX[platform]) {
+      const f = imports.follows();
+      const ok = platform === 'youtube' ? /^UC[\w-]{22}$/.test(id || '') : /^[\w.]{2,30}$/.test((id = id?.replace(/^@/, '').toLowerCase()) || '');
+      if (!ok) return res.status(400).json({ error: `That ${platform === 'youtube' ? 'channel' : 'creator'} can't be followed.` });
+      const keyOf = (x) => (platform === 'youtube' ? x.id : x.handle);
+      const rest = f[platform].filter((x) => keyOf(x) !== id);
+      if (on && rest.length >= FOLLOW_MAX[platform]) return res.status(400).json({ error: `You follow ${rest.length} already, the most. Unfollow one first.` });
+      const old = f[platform].find((x) => keyOf(x) === id);
+      const entry = platform === 'youtube' ? { id, name: name || old?.name || id } : { handle: id, name: name || old?.name || id, at: old?.at || null };
+      await imports.setFollows({ ...f, [platform]: on ? [...rest, entry] : rest });
+      console.log(`[follow] ${platform} ${on ? '+' : '-'} ${id}`);
+      if (platform === 'youtube') {
+        setYouTubeFollows(imports.follows().youtube);
+        // The new channel's uploads now (they are read again every 2 hours after that).
+        refresh('youtube').catch(() => {});
+      }
+    } else {
+      return res.status(400).json({ error: 'Unknown platform.' });
+    }
+  } catch (e) {
+    return res.status(400).json({ error: e.message });
+  }
+  broadcast();
+  res.json({ ok: true, follows: followsView() });
+});
+/** Who is followed on each platform, for the dashboard (⭐ on cards, the ⭐ Followed choice, the TikTok reminder). */
+function followsView() {
+  const f = imports.follows();
+  return { instagram: config.instagram.pages, facebook: config.facebook.pages, youtube: f.youtube, tiktok: f.tiktok };
+}
 
 // The import page asks this after saving: has the copy to GitHub finished? ('saving', 'ok', 'failed', 'off')
 app.post('/api/import/status', express.json({ limit: '1kb' }), requireRefreshPassword, (_req, res) => {
@@ -1065,6 +1144,7 @@ app.use((err, _req, res, next) => {
 await loadCache();
 await imports.load();
 apifySettings.apply();
+setYouTubeFollows(imports.follows().youtube);
 // The paid sources' last results, from the backup when this machine's cache is older (or wiped).
 for (const [name, saved] of Object.entries(imports.paid())) {
   const d = data[name];

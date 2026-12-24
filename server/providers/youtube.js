@@ -4,6 +4,54 @@ import { toNum, toIso, scoreVideo, hashtagsFrom } from './util.js';
 // YouTube Data API v3 — official, free (10,000 quota units/day; each call here costs 1).
 const API = 'https://www.googleapis.com/youtube/v3/videos';
 const MUSIC_CATEGORY = '10';
+// YouTube's video categories (the ids are the same in every country), for the dashboard's 🏷 menu.
+const CATEGORIES = {
+  1: 'Film & Animation', 2: 'Autos & Vehicles', 10: 'Music', 15: 'Pets & Animals', 17: 'Sports', 19: 'Travel & Events',
+  20: 'Gaming', 22: 'People & Blogs', 23: 'Comedy', 24: 'Entertainment', 25: 'News & Politics', 26: 'Howto & Style',
+  27: 'Education', 28: 'Science & Technology', 29: 'Nonprofits & Activism',
+};
+
+// ── Followed channels: each one's newest uploads (free: about 2 quota units per channel) ──
+// The list comes from the dashboard (＋ Follow on a YouTube card); index.js hands it over with setYouTubeFollows.
+const FOLLOWED_PER_CHANNEL = 8;
+const FOLLOWED_EVERY_MS = 2 * 3600_000;
+let follows = [];
+let followedCache = { key: '', at: 0, videos: [] };
+/** [{ id: 'UC…', name }] */
+export function setYouTubeFollows(list) {
+  follows = (list || []).filter((c) => /^UC[\w-]{22}$/.test(c?.id || ''));
+}
+async function api(path, params) {
+  const qs = new URLSearchParams({ key: config.youtube.apiKey, ...params });
+  const res = await fetch(`https://www.googleapis.com/youtube/v3/${path}?${qs}`, { signal: AbortSignal.timeout(20_000) });
+  const body = await res.json();
+  if (!res.ok || body.error) throw new Error(`YouTube API: ${body.error?.message || res.status}`);
+  return body;
+}
+/** The followed channels' newest uploads, read again at most every 2 hours (or when the list changes). */
+async function followedUploads() {
+  const key = follows.map((c) => c.id).join(',');
+  if (!key) return [];
+  if (followedCache.key === key && Date.now() - followedCache.at < FOLLOWED_EVERY_MS) return followedCache.videos;
+  const ids = [];
+  for (const c of follows) {
+    // A channel's uploads playlist is its id with UU in place of UC.
+    try {
+      const body = await api('playlistItems', { part: 'contentDetails', playlistId: `UU${c.id.slice(2)}`, maxResults: String(FOLLOWED_PER_CHANNEL) });
+      ids.push(...(body.items || []).map((it) => it.contentDetails?.videoId).filter(Boolean));
+    } catch (e) {
+      console.error(`[youtube] followed channel ${c.name || c.id}: ${e.message}`);
+    }
+  }
+  const items = [];
+  for (let i = 0; i < ids.length; i += 50) {
+    const body = await api('videos', { part: 'snippet,statistics,contentDetails', id: ids.slice(i, i + 50).join(',') });
+    items.push(...(body.items || []));
+  }
+  const videos = items.map((it, i) => ({ ...normalize(it, i), chartRank: null, followed: true }));
+  followedCache = { key, at: Date.now(), videos };
+  return videos;
+}
 
 export const youtubeStatus = () =>
   config.youtube.apiKey
@@ -72,6 +120,7 @@ function normalize(it, rank) {
     durationSec,
     isShort,
     chartRank: rank + 1,
+    category: CATEGORIES[sn.categoryId] || null,
     postedAt: toIso(sn.publishedAt),
     stats: {
       views: toNum(st.viewCount),
@@ -91,11 +140,15 @@ export async function fetchYouTube() {
     fullChart(CHART_MAX, { videoCategoryId: MUSIC_CATEGORY }).catch(() => []),
   ]);
   const videos = all.map(normalize);
+  // Followed channels: a failure there never stops the chart.
+  const followed = await followedUploads().catch((e) => { console.error('[youtube] followed channels:', e.message); return followedCache.videos; });
   // YouTube's Malaysia music chart is short (about 30), so the main chart's music videos that aren't in it follow, in chart order.
   const inMusic = new Set(music.map((it) => it.id));
   const songs = [...music, ...all.filter((it) => it.snippet?.categoryId === MUSIC_CATEGORY && !inMusic.has(it.id))];
   return {
     videos: videos.slice(0, SHOWN),
+    // The followed channels' newest uploads (＋ Follow on a YouTube card), shown with the chart.
+    followed,
     // Chart places 51–200: kept small (no thumbnails or captions), for counting hashtags only.
     tagVideos: videos.slice(SHOWN).map((v) => ({ id: v.id, platform: 'youtube', hashtags: v.hashtags, stats: { views: v.stats.views } })),
     // Trending music videos in Malaysia — fed into the Sounds & music panel.

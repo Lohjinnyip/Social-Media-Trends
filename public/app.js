@@ -178,6 +178,11 @@ function renderReminder() {
   if (!songs || notMY(songs.region) || Date.now() - Date.parse(songs.importedAt) > 7 * 864e5) {
     items.push({ name: 'Commercial Music Library', note: notMY(songs?.region) ? `saved with region ${songs.region}, not Malaysia` : when(songs?.importedAt), url: CC_PAGES.music });
   }
+  // TikTok creators you follow (＋ Follow): pulled by hand on their page, so they're listed until pulled today.
+  for (const c of follows().tiktok || []) {
+    if (c.at && myDayOf(c.at) === today) continue;
+    items.push({ name: `⭐ @${c.handle}`, note: c.at ? `last pulled ${fmtDay(c.at)} (${ago(c.at)})` : 'never pulled', url: `https://www.tiktok.com/@${encodeURIComponent(c.handle)}`, title: `${c.name || c.handle}: open their page and click the 📥 bookmark` });
+  }
   const notes = watchNotes();
   const hidden = localStorage.getItem('pulse-remind-hide') === today;
   el.hidden = (!items.length && !notes.length) || hidden;
@@ -218,6 +223,105 @@ function setTtTag(tag) {
   render();
 }
 
+// ── 🏷 Tags of every platform, and ⭐ followed creators ──
+// TikTok: its pulls' tags (category, "Trending on TikTok", @creator). Instagram and Facebook: where the post came
+// from ("#viralmalaysia", "@worldofbuzz"). YouTube: the chart's category ("Music", "Gaming").
+const videoTags = (v) => (v.platform === 'tiktok' ? v.tags || [] : v.platform === 'youtube' ? (v.category ? [v.category] : []) : v.source ? [v.source] : []);
+/** The non-TikTok tag chosen in the menu ("instagram|@worldofbuzz"), "followed", or '' (also when no video has it now). */
+function vTag() {
+  const t = ui.vTag || '';
+  if (t === 'followed') return t;
+  const [p, tag] = [t.slice(0, t.indexOf('|')), t.slice(t.indexOf('|') + 1)];
+  return p && (ui.platform === 'all' || ui.platform === p) && (state.videos?.[p] || []).some((v) => videoTags(v).includes(tag)) ? t : '';
+}
+/** Each platform's tags in the videos (most videos first), for the platforms in view. TikTok's come from its pulls. */
+function tagGroups() {
+  const shown = ui.platform === 'all' ? PLATFORMS : [ui.platform];
+  return shown.map((p) => {
+    if (p === 'tiktok') return { p, tags: allTtTags() };
+    const n = new Map();
+    for (const v of state.videos?.[p] || []) for (const t of videoTags(v)) n.set(t, (n.get(t) || 0) + 1);
+    return { p, tags: [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t]) => t) };
+  }).filter((g) => g.tags.length);
+}
+function pickVideoTag(val) {
+  if (val.startsWith('tiktok|')) { ui.vTag = ''; return setTtTag(val.slice(7)); }
+  ui.vTag = val;
+  ui.ttTag = '';
+  // A tag of one platform: show that platform (the TikTok tags keep the other platforms, as before).
+  const p = val.includes('|') ? val.slice(0, val.indexOf('|')) : '';
+  if (p && ui.platform !== p) {
+    ui.platform = p;
+    $('#platformFilter').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === p));
+  }
+  saveUi();
+  render();
+}
+
+const follows = () => state.follows || {};
+const ytChannel = (v) => /\/channel\/(UC[\w-]{22})/.exec(v.author?.url || '')?.[1] || null;
+/** What ＋ Follow follows for a video's creator: { platform, id, name }, or null when it can't be followed. */
+function followTarget(v) {
+  const name = v.author?.name || v.author?.handle || '';
+  if (v.platform === 'instagram') return /^[\w.]{1,30}$/.test(v.author?.handle || '') ? { platform: 'instagram', id: v.author.handle, name } : null;
+  if (v.platform === 'facebook') return /^https:\/\/(www\.|m\.|web\.)?facebook\.com\//.test(v.author?.url || '') ? { platform: 'facebook', id: v.author.url, name } : null;
+  if (v.platform === 'youtube') return ytChannel(v) ? { platform: 'youtube', id: ytChannel(v), name } : null;
+  if (v.platform === 'tiktok') {
+    const h = String(v.author?.handle || '').replace(/^@/, '').toLowerCase();
+    return /^[\w.]{2,30}$/.test(h) && h !== 'tiktok' ? { platform: 'tiktok', id: h, name } : null;
+  }
+  return null;
+}
+/** Is this video's creator followed? */
+function isFollowed(v) {
+  const f = follows();
+  if (v.platform === 'instagram' || v.platform === 'facebook') {
+    const keys = new Set((f[v.platform] || []).map(apAccountKey));
+    return [v.author?.handle, v.author?.url, v.source?.startsWith('@') ? v.source : null].some((x) => x && keys.has(apAccountKey(x)));
+  }
+  if (v.platform === 'youtube') return !!v.followed || (f.youtube || []).some((c) => c.id === ytChannel(v));
+  if (v.platform === 'tiktok') {
+    const h = String(v.author?.handle || '').toLowerCase();
+    return (f.tiktok || []).some((c) => c.handle === h || v.tags?.includes(`@${c.handle}`));
+  }
+  return false;
+}
+function followBtn(v) {
+  if (role === 'viewer') return '';
+  const t = followTarget(v);
+  if (!t) return '';
+  const on = isFollowed(v);
+  const how = { instagram: 'Adds them to your ⚙ Apify Instagram accounts: their posts come with each pull, at no extra cost (one total shared by your accounts).',
+    facebook: 'Adds the page to your ⚙ Apify Facebook pages: its posts come with each pull, at no extra cost (one total shared by your pages).',
+    youtube: 'Their newest uploads show here too, read with the chart every 2 hours (free).',
+    tiktok: 'Lists them under "TikTok lists to update". To pull their videos, open their TikTok page and click the 📥 bookmark there (free).' }[t.platform];
+  return `<button type="button" class="vfollow${on ? ' on' : ''}" data-follow-v="${esc(v.id)}" title="${on ? 'Following: click to stop' : esc(how)}">${on ? '★ Following' : '＋ Follow'}</button>`;
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-follow-v]');
+  if (!b) return;
+  e.preventDefault();
+  const v = PLATFORMS.flatMap((p) => state.videos?.[p] || []).find((x) => x.id === b.dataset.followV)
+    || (state.watch || []).map((w) => w.video).find((x) => x?.id === b.dataset.followV);
+  const t = v && followTarget(v);
+  if (!t) return;
+  const on = !isFollowed(v);
+  b.disabled = true;
+  const r = await postWithPassword('/api/follow', { ...t, on }, on ? 'Follow' : 'Unfollow');
+  b.disabled = false;
+  if (r?.cancelled) return;
+  if (!r || r.error) return toast(r?.error || 'Could not reach server');
+  state.follows = r.follows;
+  render();
+  const who = t.platform === 'instagram' || t.platform === 'tiktok' ? `@${t.id}` : t.name;
+  toast(!on ? `Stopped following ${who}.` : {
+    instagram: `Following ${who}: their posts come with the next Instagram pull. Pick ⭐ Followed in the 🏷 menu to see only them.`,
+    facebook: `Following ${who}: its posts come with the next Facebook pull. Pick ⭐ Followed in the 🏷 menu to see only them.`,
+    youtube: `Following ${who}: their newest uploads show in a minute. Pick ⭐ Followed in the 🏷 menu to see only them.`,
+    tiktok: `Following ${who}. To pull their videos, open their TikTok page and click the 📥 bookmark there.`,
+  }[t.platform]);
+});
+
 function renderStatus() {
   $('#status').innerHTML = ['tiktok', 'instagram', 'facebook', 'youtube', 'tiktokTrends'].map(statusChip).join('') + importChip() + ['searchTrends', 'news'].map(statusChip).join('');
 }
@@ -228,6 +332,13 @@ function allVideos({ anyTime = false } = {}) {
   // A chosen TikTok tag shows only the TikTok videos pulled for it; other platforms are untouched.
   const tag = ttTag();
   if (tag) list = list.filter((x) => x.platform !== 'tiktok' || x.tags?.includes(tag));
+  // ⭐ Followed: only the creators you follow. Another platform's tag narrows that platform the same way.
+  const vt = vTag();
+  if (vt === 'followed') list = list.filter(isFollowed);
+  else if (vt) {
+    const [p, t] = [vt.slice(0, vt.indexOf('|')), vt.slice(vt.indexOf('|') + 1)];
+    list = list.filter((x) => x.platform !== p || videoTags(x).includes(t));
+  }
   // 📅 Past 7 / 30 days: only videos posted since then. Undated ones (Facebook hashtag results) stay.
   const days = !anyTime && POSTED_DAYS[ui.posted];
   if (days) {
@@ -508,8 +619,9 @@ function videoCard(v, i, saved, opts = {}) {
       </div>
     </a>
     <div class="vbody">
-      <div class="author">${creatorUrl(v) ? `<a href="${esc(creatorUrl(v))}" target="_blank" rel="noopener" title="Creator's page">${esc(v.author?.name || v.author?.handle)}</a>` : esc(v.author?.name || v.author?.handle || 'Unknown')}${v.author?.handle && v.author.handle !== v.author.name ? ` <span class="muted">@${esc(v.author.handle)}</span>` : ''}</div>
+      <div class="author"><span class="aname">${creatorUrl(v) ? `<a href="${esc(creatorUrl(v))}" target="_blank" rel="noopener" title="Creator's page">${esc(v.author?.name || v.author?.handle)}</a>` : esc(v.author?.name || v.author?.handle || 'Unknown')}${v.author?.handle && v.author.handle !== v.author.name ? ` <span class="muted">@${esc(v.author.handle)}</span>` : ''}</span>${opts.foot ? '' : followBtn(v)}</div>
       <div class="caption" title="${esc(v.caption)}">${esc(v.caption) || '<i>No caption</i>'}</div>
+      ${!v.keyword && v.platform !== 'tiktok' && videoTags(v).length ? `<div class="vkw" title="${v.platform === 'youtube' ? "YouTube's category for it" : 'Where the pull found it'}">🏷 ${esc(videoTags(v)[0])}</div>` : ''}
       ${v.keyword ? `<div class="vkw" title="TikTok One showed it for the keyword “${esc(v.keyword)}”${v.tags?.length ? ` (${esc(v.tags.join(', '))})` : ''}">🔑 ${esc(v.keyword)}${v.tags?.length ? ` · 🏷 ${esc(v.tags[0])}` : ''}</div>` : ''}
       ${soundHtml}
       <div class="vfoot">${when}${saveBtn}</div>
@@ -535,10 +647,15 @@ function renderVideos() {
   $('#removeVideos').title = `Take these ${rm.list.length} ${rm.where} off the dashboard. They stay saved in the backup. Needs the refresh password.`;
   $('#restoreVideos').hidden = !state.removedVideos;
   $('#restoreVideos').textContent = `↩ Restore ${state.removedVideos || ''}`;
-  const tags = allTtTags();
-  $('#ttTagSel').hidden = !tags.length;
-  $('#ttTagSel').innerHTML = `<option value="">🏷 All TikTok tags</option>${tags.map((t) => `<option value="${esc(t)}">🏷 ${esc(t)}</option>`).join('')}`;
-  $('#ttTagSel').value = ttTag();
+  // 🏷 Every platform's tags (the ones in view), and ⭐ Followed when anyone is followed.
+  const groups = tagGroups();
+  const f = follows();
+  const anyFollowed = ['instagram', 'facebook', 'youtube', 'tiktok'].some((p) => (f[p] || []).length);
+  $('#ttTagSel').hidden = !groups.length && !anyFollowed;
+  $('#ttTagSel').innerHTML = `<option value="">🏷 All tags</option>${anyFollowed ? '<option value="followed">⭐ Followed creators</option>' : ''}${
+    groups.map((g) => `<optgroup label="${esc(PLATFORM_NAMES[g.p])}">${g.tags.map((t) => `<option value="${esc(`${g.p}|${t}`)}">🏷 ${esc(t)}</option>`).join('')}</optgroup>`).join('')}`;
+  $('#ttTagSel').value = ttTag() ? `tiktok|${ttTag()}` : vTag();
+  $('#ttTagSel').classList.toggle('on', !!(ttTag() || vTag()));
   $('#untagBtn').hidden = !ttTag();
   $('#untagBtn').title = `Take the tag "${ttTag()}" off its pulls (videos, topics, hashtags, songs). Nothing is deleted. Needs the refresh password.`;
   const anyConnected = PLATFORMS.some((k) => state.providers[k]?.connected);
@@ -951,7 +1068,7 @@ const setPosted = (v) => { ui.posted = POSTED_DAYS[v] ? v : 'any'; $('#postedSel
 $('#postedSel').value = POSTED_DAYS[ui.posted] ? ui.posted : 'any';
 $('#postedSel').addEventListener('change', (e) => setPosted(e.target.value));
 $('#videos').addEventListener('click', (e) => { if (e.target.closest('[data-posted-any]')) setPosted('any'); });
-$('#ttTagSel').addEventListener('change', (e) => setTtTag(e.target.value));
+$('#ttTagSel').addEventListener('change', (e) => pickVideoTag(e.target.value));
 $('#hashtags').addEventListener('click', (e) => { const b = e.target.closest('[data-tttag]'); if (b) setTtTag(b.dataset.tttag); });
 
 // ── 📦 Backup tab: what the backup (a private GitHub Gist) holds, day by day ──

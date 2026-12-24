@@ -9,7 +9,7 @@ import { lastLogged } from '../dayLog.js';
 // topics: TikTok One's User insight list. Kept apart from hashtags so importing one page doesn't replace the other.
 export const IMPORT_TYPES = ['hashtags', 'topics', 'songs', 'creators', 'videos'];
 // The bookmark's current version (its `v`). Older bookmarks still import; the import page asks to replace them.
-export const BOOKMARK_VERSION = 19;
+export const BOOKMARK_VERSION = 20;
 const MAX_CARDS = 200;
 // Pulls stack up to this many items per tag (untagged pulls count as one more tag), so one busy category
 // can't push another out. Untagged pulls last until the next day; each tag keeps its newest pull for a week.
@@ -89,6 +89,8 @@ export function sanitizePayload(body) {
     audience: str(p.audience, 60).replace(/\s+/g, ' ').trim(),
     // 'trending': the list is TikTok One's "trending topics on TikTok" tab, not the category's. Bookmark v19+.
     ...(p.scope === 'trending' ? { scope: 'trending' } : {}),
+    // A creator's own TikTok page (tiktok.com/@name): the handle and the name shown there. Bookmark v20+.
+    ...(/^[\w.]{2,30}$/.test(String(p.creator || '')) ? { creator: String(p.creator).toLowerCase(), creatorName: str(p.creatorName, 100).trim() || null } : {}),
     // When the bookmark couldn't find the category box: that part of the page, kept for fixing. Bookmark v13+.
     ...(p.audienceHtml ? { audienceHtml: str(p.audienceHtml, 8000) } : {}),
     // When TikTok One showed videos but none could be read: that part of the page, kept for fixing. Bookmark v15+.
@@ -99,6 +101,8 @@ export function sanitizePayload(body) {
 /** The pull's tag: a known TikTok One category among the picked filters, else the audience menu's text, else null. */
 export function tagOf(payload) {
   if (payload.scope === 'trending') return TRENDING_TAG;
+  // A creator's own TikTok page: their handle is the tag, e.g. "@khairulaming".
+  if (payload.creator) return `@${payload.creator}`;
   const regions = Object.values(REGION_NAMES).map((r) => r.toLowerCase());
   for (const c of [payload.audience, ...(payload.filters || [])].filter(Boolean)) {
     const known = CATEGORIES.find((k) => k.toLowerCase() === c.toLowerCase());
@@ -364,6 +368,8 @@ const PARSERS = { hashtags: parseHashtag, topics: parseHashtag, songs: parseSong
 /** Creative Center sections that are not trend lists (ads, keywords, products). */
 export function nonTrendPage(pageUrl) {
   const u = (pageUrl || '').toLowerCase();
+  // A creator's own page is never one of these, whatever their name.
+  if (/^https:\/\/(www\.)?tiktok\.com\/@/.test(u)) return null;
   if (/top-?ads/.test(u)) return 'Top Ads (a gallery of paid ads)';
   if (/keyword/.test(u)) return 'Keyword Insights';
   if (/top-?products?|product/.test(u)) return 'Top Products';
@@ -375,6 +381,8 @@ export function detectType(payload) {
   const u = (payload.pageUrl || '').toLowerCase();
   // TikTok One's User insight page ranks hashtags/topics by video views.
   if (/user-insight/.test(u)) return 'topics';
+  // A creator's own page on tiktok.com: their videos.
+  if (/^https:\/\/(www\.)?tiktok\.com\/@/.test(u)) return 'videos';
   if (/hashtag/.test(u)) return 'hashtags';
   if (/music|song|sound/.test(u)) return 'songs';
   if (/creator/.test(u)) return 'creators';
@@ -704,6 +712,13 @@ export function createImportStore(file, backup = null) {
     async setPlatformDays(days, save) {
       state.platformDays = days;
       if (save) await persist();
+    },
+    /** Followed YouTube channels and TikTok creators (＋ Follow on a card): { youtube: [{ id, name }], tiktok: [{ handle, name, at }] }.
+     *  Instagram's and Facebook's are the ⚙ Apify account and page lists. Backed up with the imports. */
+    follows: () => ({ youtube: state.follows?.youtube || [], tiktok: state.follows?.tiktok || [] }),
+    async setFollows(f) {
+      state.follows = { youtube: f.youtube || [], tiktok: f.tiktok || [] };
+      await persist();
     },
     /** The ⚙ Apify settings changed in the dashboard: { values, savedAt } (see apifySettings.js). Backed up with the imports. */
     apifySettings: () => state.apifySettings || null,

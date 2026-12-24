@@ -11,9 +11,12 @@
   const ORIGIN = '__ORIGIN__';
   const MAX_CARDS = 200;
 
-  // Creative Center (ads.tiktok.com/business/creativecenter/…) and TikTok One (ads.tiktok.com/creative/…).
-  if (!/(^|\.)tiktok\.com$/.test(location.hostname) || !/creative/i.test(location.pathname)) {
-    alert('Open a TikTok Creative Center or TikTok One trends page first, choose Malaysia, then click this bookmark again.');
+  // Creative Center (ads.tiktok.com/business/creativecenter/…), TikTok One (ads.tiktok.com/creative/…), and a
+  // creator's own page (www.tiktok.com/@name) for the creators you follow.
+  const creatorPage = /(^|\.)tiktok\.com$/.test(location.hostname) && !/creative/i.test(location.pathname)
+    ? (/^\/@([\w.]{2,30})\/?$/.exec(location.pathname) || [])[1] || null : null;
+  if (!/(^|\.)tiktok\.com$/.test(location.hostname) || (!/creative/i.test(location.pathname) && !creatorPage)) {
+    alert('Open a TikTok Creative Center or TikTok One trends page (choose Malaysia), or a creator\'s own TikTok page, then click this bookmark again.');
     return;
   }
 
@@ -353,7 +356,7 @@
     const pageText = text(document.body).slice(0, 20000);
     const payload = {
       // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-      v: 19,
+      v: 20,
       filters,
       audience,
       // 'trending' when the list is TikTok One's "trending topics on TikTok" tab (saved as its own tag, not the category).
@@ -382,6 +385,78 @@
     }
     // `list`: the main list's cards on the page, in the same order as payload.cards (pull all presses them).
     return { payload, menu: audienceMenu, row: audienceRow, list: found.cards.slice(0, MAX_CARDS) };
+  }
+
+  // ── A creator's own TikTok page (tiktok.com/@name): the videos on screen, sent as one list tagged "@name" ──
+  // Only what the page already shows (scroll down first for more). The numbers TikTok loaded for each video
+  // (plays, likes, comments, shares, caption, sound) are read from the page's own data when it has them.
+  if (creatorPage) {
+    const handle = creatorPage.toLowerCase();
+    // The video data the page holds for a tile: an object with this id and its stats, in the tile's React props.
+    const itemOf = (el, id) => {
+      const k = Object.keys(el).find((x) => x.startsWith('__reactFiber$'));
+      const seen = new Set();
+      const find = (o, depth) => {
+        if (!o || typeof o !== 'object' || depth > 4 || seen.has(o) || o.$$typeof || o.nodeType || o === window || seen.size > 3000) return null;
+        seen.add(o);
+        if (String(o.id) === id && (o.stats || o.statsV2 || typeof o.desc === 'string')) return o;
+        for (const key of Object.keys(o).slice(0, 60)) {
+          let v;
+          try { v = o[key]; } catch { continue; }
+          if (v && typeof v === 'object') { const r = find(v, depth + 1); if (r) return r; }
+        }
+        return null;
+      };
+      for (let f = k && el[k], i = 0; f && i < 12; f = f.return, i++) {
+        const r = find(f.memoizedProps, 0);
+        if (r) return r;
+      }
+      return null;
+    };
+    const num = (v) => (v == null || v === '' || Number.isNaN(Number(v)) ? null : String(Number(v)));
+    const cards = [];
+    const seenIds = new Set();
+    for (const a of document.querySelectorAll('a[href*="/video/"], a[href*="/photo/"]')) {
+      const m = /\/@([^/?#]+)\/(?:video|photo)\/(\d{8,})/.exec(a.href);
+      // Only this creator's own videos (not other people's in "You may like").
+      if (!m || m[1].toLowerCase() !== handle || seenIds.has(m[2])) continue;
+      seenIds.add(m[2]);
+      const tile = a.closest('[data-e2e="user-post-item"]') || a.parentElement || a;
+      const it = itemOf(a, m[2]) || itemOf(tile, m[2]);
+      const st = { ...(it?.statsV2 || {}), ...(it?.stats || {}) };
+      const shownViews = (tile.querySelector('[data-e2e="video-views"]')?.textContent || '').trim();
+      const img = tile.querySelector('img');
+      const caption = (typeof it?.desc === 'string' && it.desc.trim()) || (img?.getAttribute('alt') || '').trim();
+      const pair = (label, v) => (v ? [label, v] : []);
+      const music = it?.music && typeof it.music.title === 'string'
+        ? [{ title: it.music.title, author: typeof it.music.authorName === 'string' ? it.music.authorName : '', id: String(it.music.id || ''), original: !!it.music.original }] : [];
+      cards.push({
+        rank: cards.length + 1,
+        lines: [caption || `Video by @${handle}`, ...pair('Views', num(st.playCount) || shownViews), ...pair('Likes', num(st.diggCount)), ...pair('Comments', num(st.commentCount)), ...pair('Shares', num(st.shareCount))].filter(Boolean),
+        links: [`https://www.tiktok.com/@${handle}/video/${m[2]}`],
+        images: [...new Set(pictureUrls(tile).filter((u) => /^https?:/.test(u || '')))].slice(0, 2),
+        frames: [],
+        meta: { ids: [m[2]], music, user: handle, caption, video: typeof it?.video?.playAddr === 'string' ? it.video.playAddr : '', links: [] },
+      });
+      if (cards.length >= MAX_CARDS) break;
+    }
+    if (!cards.length) return alert(`No videos of @${creatorPage} found on this page. Wait for the videos to show (scroll down a little), then click the bookmark again.`);
+    const shownName = (document.querySelector('[data-e2e="user-subtitle"]')?.textContent || '').trim();
+    sendOne({
+      v: 20,
+      pageUrl: `https://www.tiktok.com/@${handle}`,
+      pageTitle: document.title,
+      capturedAt: new Date().toISOString(),
+      region: null,
+      period: null,
+      filters: [],
+      audience: '',
+      creator: handle,
+      creatorName: shownName || null,
+      cards,
+      extraCards: [],
+    });
+    return;
   }
 
   const first = readPage();
