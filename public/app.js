@@ -230,7 +230,7 @@ const videoTags = (v) => (v.platform === 'tiktok' ? v.tags || [] : v.platform ==
 /** The non-TikTok tag chosen in the menu ("instagram|@worldofbuzz"), "followed", or '' (also when no video has it now). */
 function vTag() {
   const t = ui.vTag || '';
-  if (t === 'followed') return t;
+  if (t === 'followed') return ['instagram', 'facebook', 'youtube', 'tiktok'].some((p) => (follows()[p] || []).length) ? t : '';
   const [p, tag] = [t.slice(0, t.indexOf('|')), t.slice(t.indexOf('|') + 1)];
   return p && (ui.platform === 'all' || ui.platform === p) && (state.videos?.[p] || []).some((v) => videoTags(v).includes(tag)) ? t : '';
 }
@@ -264,7 +264,12 @@ const ytChannel = (v) => /\/channel\/(UC[\w-]{22})/.exec(v.author?.url || '')?.[
 function followTarget(v) {
   const name = v.author?.name || v.author?.handle || '';
   if (v.platform === 'instagram') return /^[\w.]{1,30}$/.test(v.author?.handle || '') ? { platform: 'instagram', id: v.author.handle, name } : null;
-  if (v.platform === 'facebook') return /^https:\/\/(www\.|m\.|web\.)?facebook\.com\//.test(v.author?.url || '') ? { platform: 'facebook', id: v.author.url, name } : null;
+  if (v.platform === 'facebook') {
+    if (/^https:\/\/(www\.|m\.|web\.)?facebook\.com\//.test(v.author?.url || '')) return { platform: 'facebook', id: v.author.url, name };
+    // Posts a page pull brought carry no page link, only where they came from ("@malaysiakini") and the page's name.
+    const page = v.source?.startsWith('@') ? v.source.slice(1) : /^[\w.]{2,80}$/.test(v.author?.handle || '') ? v.author.handle : '';
+    return page ? { platform: 'facebook', id: `https://www.facebook.com/${page}`, name } : null;
+  }
   if (v.platform === 'youtube') return ytChannel(v) ? { platform: 'youtube', id: ytChannel(v), name } : null;
   if (v.platform === 'tiktok') {
     const h = String(v.author?.handle || '').replace(/^@/, '').toLowerCase();
@@ -306,14 +311,19 @@ document.addEventListener('click', async (e) => {
   const t = v && followTarget(v);
   if (!t) return;
   const on = !isFollowed(v);
+  const who = t.platform === 'instagram' || t.platform === 'tiktok' ? `@${t.id}` : t.name;
+  // Instagram and Facebook follows are the ⚙ Apify lists: one stray click shouldn't take an account out of them.
+  if (!on && (t.platform === 'instagram' || t.platform === 'facebook')
+    && !confirm(`Stop following ${who}?\n\nIt is taken out of your ⚙ Apify ${t.platform === 'instagram' ? 'Instagram accounts' : 'Facebook pages'}, so the next pulls no longer bring its posts.`)) return;
   b.disabled = true;
   const r = await postWithPassword('/api/follow', { ...t, on }, on ? 'Follow' : 'Unfollow');
   b.disabled = false;
   if (r?.cancelled) return;
   if (!r || r.error) return toast(r?.error || 'Could not reach server');
   state.follows = r.follows;
+  // The videos update that follows (YouTube reads the channel's uploads) shouldn't cover this message.
+  quietUntil = Date.now() + 15_000;
   render();
-  const who = t.platform === 'instagram' || t.platform === 'tiktok' ? `@${t.id}` : t.name;
   toast(!on ? `Stopped following ${who}.` : {
     instagram: `Following ${who}: their posts come with the next Instagram pull. Pick ⭐ Followed in the 🏷 menu to see only them.`,
     facebook: `Following ${who}: its posts come with the next Facebook pull. Pick ⭐ Followed in the 🏷 menu to see only them.`,
@@ -668,6 +678,10 @@ function renderVideos() {
   if (!list.length && total) {
     return ($('#videos').innerHTML = `<div class="empty" style="grid-column:1/-1">None of these ${total} videos were posted in ${POSTED_NAMES[ui.posted]}.<br><button type="button" class="btn" data-posted-any>📅 Show any time</button></div>`);
   }
+  if (!list.length && vTag() === 'followed') {
+    const where = ui.platform === 'all' ? '' : ` on ${PLATFORM_NAMES[ui.platform]}`;
+    return ($('#videos').innerHTML = `<div class="empty" style="grid-column:1/-1">No videos from creators you follow${esc(where)} right now.<br>Press <b>＋ Follow</b> on a card to follow one. Instagram and Facebook posts come with the next pull; TikTok videos when you click 📥 on the creator's TikTok page.<br><button type="button" class="btn" data-tag-all>🏷 Show all</button></div>`);
+  }
   if (!list.length) {
     const platforms = ui.platform === 'all' ? PLATFORMS : [ui.platform];
     const running = platforms.some((k) => state.sources[k].running);
@@ -991,7 +1005,7 @@ async function loadState() {
     trackNewNews();
     const nowVideos = Object.values(state.videos).flat().length;
     // Not right after Remove / Restore, whose own message says what changed.
-    if (prevVideos !== null && nowVideos && prevVideos !== nowVideos && !(Date.now() - removedAt < 5000)) toast(`🎬 Trending videos updated (${nowVideos})`);
+    if (prevVideos !== null && nowVideos && prevVideos !== nowVideos && !(Date.now() - removedAt < 5000) && Date.now() > quietUntil) toast(`🎬 Trending videos updated (${nowVideos})`);
     render();
   } catch {
     // Try again in 10 s (or with the next notice).
@@ -1067,7 +1081,10 @@ $('#sortBy').addEventListener('change', (e) => { ui.sort = e.target.value; saveU
 const setPosted = (v) => { ui.posted = POSTED_DAYS[v] ? v : 'any'; $('#postedSel').value = ui.posted; saveUi(); render(); };
 $('#postedSel').value = POSTED_DAYS[ui.posted] ? ui.posted : 'any';
 $('#postedSel').addEventListener('change', (e) => setPosted(e.target.value));
-$('#videos').addEventListener('click', (e) => { if (e.target.closest('[data-posted-any]')) setPosted('any'); });
+$('#videos').addEventListener('click', (e) => {
+  if (e.target.closest('[data-posted-any]')) setPosted('any');
+  if (e.target.closest('[data-tag-all]')) pickVideoTag('');
+});
 $('#ttTagSel').addEventListener('change', (e) => pickVideoTag(e.target.value));
 $('#hashtags').addEventListener('click', (e) => { const b = e.target.closest('[data-tttag]'); if (b) setTtTag(b.dataset.tttag); });
 
@@ -1411,6 +1428,8 @@ $('#pullGo').addEventListener('click', async () => {
 
 // ── Removing videos from the dashboard (they stay in the saved JSON and the backup) ──
 let removedAt = 0;
+// Until then, a videos update makes no "Trending videos updated" message (an action's own message is showing).
+let quietUntil = 0;
 $('#removeVideos').addEventListener('click', async () => {
   const { list, where } = removable();
   if (!list.length) return;
