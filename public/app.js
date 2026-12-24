@@ -510,6 +510,7 @@ function videoCard(v, i, saved, opts = {}) {
     <div class="vbody">
       <div class="author">${creatorUrl(v) ? `<a href="${esc(creatorUrl(v))}" target="_blank" rel="noopener" title="Creator's page">${esc(v.author?.name || v.author?.handle)}</a>` : esc(v.author?.name || v.author?.handle || 'Unknown')}${v.author?.handle && v.author.handle !== v.author.name ? ` <span class="muted">@${esc(v.author.handle)}</span>` : ''}</div>
       <div class="caption" title="${esc(v.caption)}">${esc(v.caption) || '<i>No caption</i>'}</div>
+      ${v.keyword ? `<div class="vkw" title="TikTok One showed it for the keyword “${esc(v.keyword)}”${v.tags?.length ? ` (${esc(v.tags.join(', '))})` : ''}">🔑 ${esc(v.keyword)}${v.tags?.length ? ` · 🏷 ${esc(v.tags[0])}` : ''}</div>` : ''}
       ${soundHtml}
       <div class="vfoot">${when}${saveBtn}</div>
     </div>
@@ -1013,7 +1014,7 @@ function bkCardOpts(v, i, p) {
   if (p === 'tiktok') {
     return {
       rank: v.rank ?? i + 1,
-      foot: `<span title="${esc(v.pulledAt ? `Pulled ${bkClock(v.pulledAt)}` : '')}">${v.tag ? `🏷 ${esc(v.tag)}` : 'TikTok pull'}${v.pulledAt ? ` · ${ago(v.pulledAt)}` : ''}</span>`,
+      foot: `<span title="${esc(v.pulledAt ? `Pulled ${bkClock(v.pulledAt)}` : '')}">${v.tag ? `🏷 ${esc(v.tag)}` : 'TikTok pull'}${v.keyword ? ` · 🔑 ${esc(v.keyword)}` : ''}${v.pulledAt ? ` · ${ago(v.pulledAt)}` : ''}</span>`,
       faded: v.removed ? 'Removed from the dashboard with 🧹. Still kept in the backup.' : '',
     };
   }

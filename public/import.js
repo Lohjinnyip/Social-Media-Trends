@@ -212,7 +212,7 @@ async function onBatchMessage(e) {
   }
   if (!batch) return;
   if (m.type === 'current') batch.payload = m.payload;
-  else if (m.type === 'status') setRow(m.category, m.state === 'videos' ? 'Waiting for the videos…' : 'Switching and reading…');
+  else if (m.type === 'status') setRow(m.category, m.state === 'videos' ? 'Waiting for the videos…' : m.state === 'keyword' ? `Videos of keyword ${m.n} of ${m.of}: ${m.kw}…` : 'Switching and reading…');
   else if (m.type === 'list') batch.saving = batch.saving.then(() => saveOne(m.category, m.payload));
   else if (m.type === 'fail') { setRow(m.category, `⚠ ${m.error}`, 'err'); showDebug(m.debug); }
   else if (m.type === 'done' || m.type === 'error') {
@@ -307,7 +307,7 @@ async function saveOne(category, p) {
   batch.ok++;
   batch.backup = r.backup;
   const notes = [r.region && !/malaysia/i.test(r.region) && `region ${r.region}`, p.sameAsBefore && 'same list as the one before'].filter(Boolean);
-  setRow(category, `✓ ${r.count} ${NAMES[r.type] || r.type}${r.also?.videos ? ` + ${r.also.videos} videos` : ''}${notes.length ? ` · ⚠ ${notes.join(', ')}` : ''}`, notes.length ? 'err' : 'ok');
+  setRow(category, `✓ ${r.count} ${NAMES[r.type] || r.type}${r.also?.videos ? ` + ${r.also.videos} videos${r.also.keywords > 1 ? ` of ${r.also.keywords} keywords` : ''}` : ''}${notes.length ? ` · ⚠ ${notes.join(', ')}` : ''}`, notes.length ? 'err' : 'ok');
 }
 function finishBatch() {
   if (!batch || batch.finished) return;

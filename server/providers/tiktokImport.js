@@ -9,7 +9,7 @@ import { lastLogged } from '../dayLog.js';
 // topics: TikTok One's User insight list. Kept apart from hashtags so importing one page doesn't replace the other.
 export const IMPORT_TYPES = ['hashtags', 'topics', 'songs', 'creators', 'videos'];
 // The bookmark's current version (its `v`). Older bookmarks still import; the import page asks to replace them.
-export const BOOKMARK_VERSION = 17;
+export const BOOKMARK_VERSION = 18;
 const MAX_CARDS = 200;
 // Pulls stack up to this many items per tag (untagged pulls count as one more tag), so one busy category
 // can't push another out. Untagged pulls last until the next day; each tag keeps its newest pull for a week.
@@ -78,8 +78,9 @@ export function sanitizePayload(body) {
     region: addr.region || str(p.region, 40) || null,
     period: addr.period ?? (/^\d{1,3}$/.test(String(p.period ?? '')) ? Number(p.period) : null),
     cards: cleanCards(p.cards, MAX_CARDS),
-    // A second list the bookmark found beside the main one (e.g. TikTok One's video cards).
-    extraCards: cleanCards(p.extraCards, 60),
+    // A second list the bookmark found beside the main one (e.g. TikTok One's video cards). Bookmark v18+ sends
+    // the videos of the top 5 keywords, each card with its keyword (kw).
+    extraCards: cleanCards(p.extraCards, 300),
     // Filters picked on the page (a search word, a category), so stacked pulls can be told apart. Bookmark v4+.
     filters: [...new Set(strList(p.filters, 16, (s) => str(s, 60).replace(/\s+/g, ' ').trim()))],
     // The first "Select an audience" menu on TikTok One, e.g. "News & Entertainment". Bookmark v5+.
@@ -112,6 +113,8 @@ function cleanCards(list, max) {
     links: [...new Set([...strList(c?.links, 8, httpUrl), ...strList(c?.meta?.links, 4, (u) => (/^https:\/\/(www\.)?tiktok\.com\/@/.test(String(u)) ? httpUrl(u) : null))])].slice(0, 12),
     images: strList(c?.images, 4, httpUrl),
     frames: strList(c?.frames, 2, httpUrl),
+    // TikTok One: the keyword whose "Related content" the video card came from. Bookmark v18+.
+    ...(c?.kw ? { kw: str(c.kw, 100).replace(/\s+/g, ' ').trim() } : {}),
     // Data the page held for the card but didn't print (see dataOf in the bookmark).
     meta: {
       ids: strList(c?.meta?.ids, 3, (x) => (/^\d{15,20}$/.test(String(x)) ? String(x) : '')),
@@ -344,6 +347,8 @@ function parseVideo(card, read) {
     postedAt: null,
     stats,
     sound: soundOf(card.meta?.music?.[0]),
+    // TikTok One: the keyword it was shown for (the first one, when several keywords showed it).
+    ...(card.kw ? { keyword: card.kw } : {}),
     hashtags: [...new Set((caption.match(/#[\p{L}\p{N}_]+/gu) || []).map((h) => h.slice(1).toLowerCase()))],
     fromCreativeCenter: true,
   };

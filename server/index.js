@@ -628,6 +628,7 @@ app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPas
       const { items: vids, at } = await imports.save({ ...payload, cards: payload.extraCards, extraCards: [] }, 'videos', tag);
       if (vids.length) {
         also.videos = vids.length;
+        also.keywords = new Set(vids.map((v) => v.keyword).filter(Boolean)).size;
         saved.push({ type: 'videos', at });
         console.log(`[tiktok import] ${vids.length} videos beside the list (${payload.region || 'region unknown'})`);
       }

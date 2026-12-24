@@ -324,7 +324,7 @@
     const pageText = text(document.body).slice(0, 20000);
     const payload = {
       // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-      v: 17,
+      v: 18,
       filters,
       audience,
       pageUrl: location.href,
@@ -349,7 +349,8 @@
       while (area && area.parentElement && area.parentElement !== document.body && area.outerHTML.length < 4000) area = area.parentElement;
       payload.relatedHtml = stripHtml(area?.outerHTML || '').slice(0, 8000);
     }
-    return { payload, menu: audienceMenu, row: audienceRow };
+    // `list`: the main list's cards on the page, in the same order as payload.cards (pull all presses them).
+    return { payload, menu: audienceMenu, row: audienceRow, list: found.cards.slice(0, MAX_CARDS) };
   }
 
   const first = readPage();
@@ -605,6 +606,59 @@
       ...extra,
     });
     const sigOf = (p) => p.cards.slice(0, 6).map((c) => c.lines.join('|')).join('\n');
+
+    // ── The videos of the top keywords, not just #1 ──
+    // TikTok One's "Related content" shows the videos of the keyword selected in its Keyword list (#1 at first).
+    // For each category, #2 … #KEYWORDS are pressed in turn as you would by hand, and each one's videos are read.
+    // Every video card carries the keyword it came from (kw). The keyword list itself is read once, as before.
+    const KEYWORDS = 5;
+    // A keyword card reads "2 / avengersdoomsday / Video views: 179.8M / 0%": its name is the line that isn't a number.
+    // (A keyword may end in "view", e.g. "techreview": only a line starting with "Video views" is the count.)
+    const kwName = (card) => (card?.lines || []).find((l) => !/^\d{1,3}$/.test(l) && !/^(video )?views?\b/i.test(l) && !/^\S{0,2}\s*\d+(\.\d+)?\s*%$/.test(l)) || '';
+    // "Keyword selected: aiteam" above the videos.
+    const selectedKw = () => (/keyword selected:?[ \t]*([^\n]+)/i.exec(document.body.innerText || '')?.[1] || '').trim();
+    const vidSig = (p) => (p.extraCards || []).slice(0, 4).map((c) => c.lines.slice(0, 3).join('|')).join('\n');
+    const withKw = (cards, kw) => cards.map((c) => ({ ...c, kw }));
+    async function moreKeywords(payload, category) {
+      if (!relatedShown() || videoCount(payload) < 2) return payload;
+      const names = payload.cards.slice(0, KEYWORDS).map(kwName);
+      const first = selectedKw() || names[0];
+      let extra = withKw(payload.extraCards, first);
+      let prevVids = vidSig(payload);
+      for (let k = 1; k < names.length && !stopped && !win.closed; k++) {
+        const kw = names[k];
+        if (!kw || sameName(kw, first)) continue;
+        say({ type: 'status', category, state: 'keyword', n: k + 1, of: names.length, kw });
+        // The card on the page now (TikTok may have drawn the list afresh): the one ranked k + 1, else the (k + 1)th.
+        const r0 = readPage();
+        const i = r0.payload ? r0.payload.cards.findIndex((c) => c.rank === k + 1) : -1;
+        const card = r0.list?.[i >= 0 ? i : k];
+        if (!card || !sameName(kwName(r0.payload?.cards[i >= 0 ? i : k]), kw)) continue;
+        card.scrollIntoView?.({ block: 'nearest' });
+        await sleep(200);
+        press(card);
+        // Wait for "Keyword selected" to name it and its videos to come in and settle (up to 15 s).
+        let got = null;
+        let last = null;
+        const t0 = Date.now();
+        while (Date.now() - t0 < 15_000 && !stopped) {
+          await sleep(600);
+          const r = readPage();
+          if (!r.payload) continue;
+          const sel = selectedKw();
+          const sig = vidSig(r.payload);
+          const picked = !sel || sameName(sel, kw) || sameName(kw, sel);
+          if (picked && sig && sig !== prevVids && sig === last && videoCount(r.payload) >= 2) { got = r.payload; break; }
+          last = sig;
+        }
+        if (!got) continue;
+        prevVids = vidSig(got);
+        extra = extra.concat(withKw(got.extraCards, kw));
+        // A short pause between keywords: pressing fast makes TikTok One answer with errors.
+        await sleep(500);
+      }
+      return { ...payload, extraCards: extra.slice(0, 300) };
+    }
     // TikTok One's error box ("A system error occurred, please wait and try again") lists a code per error.
     const errorCodes = () => (/system error occur/i.test(document.body.innerText) ? new Set(document.body.innerText.match(/\b20\d{12,}[0-9A-F]{6,}\b/g) || []) : new Set());
 
@@ -703,6 +757,7 @@
             continue;
           }
           prev = sigOf(payload);
+          payload = await moreKeywords(payload, name);
           say({ type: 'list', category: name, payload: { ...payload, audience: name } });
         }
         // Put the menu back where it was.
