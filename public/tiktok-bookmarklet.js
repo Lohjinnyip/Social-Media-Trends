@@ -93,6 +93,35 @@
   // TikTok One's "Related content 29" heading over its video cards.
   const relatedHead = () => [...document.querySelectorAll('body *')].find((el) => el.childElementCount <= 2 && /^related content\b/i.test((el.textContent || '').trim()) && (el.textContent || '').length < 40 && visible(el));
   const relatedShown = () => !!relatedHead();
+  // TikTok One's two tabs over its keyword list: "Audiences interested in 'Games'" (the category in the menu) and
+  // "Audiences interested in trending topics on TikTok" (the same list whatever the category). The second one is
+  // pulled once, as its own tag (TRENDING), never as a category.
+  const TRENDING = 'Trending on TikTok';
+  const TREND_TAB = /^\s*audiences interested in trending topics\b/i;
+  function findTabs() {
+    const all = [...document.querySelectorAll('body *')].filter((el) => el.childElementCount <= 3 && el.textContent.length < 120
+      && /^\s*audiences interested in\b/i.test(el.textContent) && !inSvg(el) && (el.offsetWidth || el.offsetHeight || el.getClientRects().length));
+    const tabs = all.filter((el) => !all.some((o) => o !== el && el.contains(o)));
+    return { trend: tabs.find((el) => TREND_TAB.test(el.textContent)) || null, cat: tabs.find((el) => !TREND_TAB.test(el.textContent)) || null };
+  }
+  // Is a tab the selected one? true / false, or null when the page doesn't say (no aria or class marks it).
+  function marked(el, other) {
+    for (let c = el, i = 0; c && i < 4 && !(other && c.contains(other)); c = c.parentElement, i++) {
+      const a = c.getAttribute('aria-selected');
+      if (a === 'true') return true;
+      if (a === 'false') return false;
+      if (/(^|[-_\s])(active|selected|checked|current)([-_\s]|$)/i.test(c.getAttribute('class') || '')) return true;
+    }
+    return null;
+  }
+  /** True when the trending-topics tab is the one on screen, false when the category tab is, null if unknown. */
+  function trendOn() {
+    const { trend, cat } = findTabs();
+    if (!trend) return false;
+    const t = marked(trend, cat);
+    if (t !== null) return t;
+    return marked(cat, trend) === true ? false : null;
+  }
   const VIEWS = /\bviews?\b/i;
   const videoCount = (p) => (p?.extraCards || []).filter((c) => c.images.length && c.lines.some((l) => VIEWS.test(l))).length;
   // One reading of the page: its list (and the cards beside it), the chosen filters and the audience menu.
@@ -324,9 +353,11 @@
     const pageText = text(document.body).slice(0, 20000);
     const payload = {
       // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-      v: 18,
+      v: 19,
       filters,
       audience,
+      // 'trending' when the list is TikTok One's "trending topics on TikTok" tab (saved as its own tag, not the category).
+      scope: trendOn() === true ? 'trending' : '',
       pageUrl: location.href,
       pageTitle: document.title,
       capturedAt: new Date().toISOString(),
@@ -679,12 +710,15 @@
         // The categories in the menu.
         let menu = start.menu;
         const names = await menuNames(menu);
-        // The category on screen, written as in the menu.
-        const current = names.find((n) => sameName(start.payload.audience, n)) || start.payload.audience;
+        // The category in the menu, written as in the menu; and the list on screen (that category, or the trending tab).
+        const startCat = names.find((n) => sameName(start.payload.audience, n)) || start.payload.audience;
+        const startTrend = start.payload.scope === 'trending';
+        const current = startTrend ? TRENDING : startCat;
+        const hasTrendTab = !!findTabs().trend;
         await sleep(200);
         // Hello until the window has loaded and answers (the dashboard may be waking up).
         for (let i = 0; i < 300 && !acked && !win.closed; i++) {
-          say({ type: 'hello', options: names, current, debug: names.length ? null : debug(menu, { note: 'no choices appeared when the menu was clicked' }) });
+          say({ type: 'hello', options: names, current, trending: hasTrendTab, debug: names.length ? null : debug(menu, { note: 'no choices appeared when the menu was clicked' }) });
           await sleep(400);
         }
         if (!acked) return;
@@ -693,46 +727,98 @@
         while (!chosen && !stopped && !win.closed) await sleep(250);
         if (!chosen?.length) return;
         let prev = sigOf(start.payload);
-        let onScreen = current;
+        // The category in the menu now, and whether the trending-topics tab is the one on screen.
+        let onScreen = startCat;
+        let onTrend = startTrend;
+        // Press one of the two tabs and wait for its list (up to 20 s). Null if it didn't come.
+        const switchTab = async (toTrend) => {
+          const tabs = findTabs();
+          const el = toTrend ? tabs.trend : tabs.cat;
+          if (!el) return null;
+          const was = readPage().payload;
+          const sig0 = was ? sigOf(was) : '';
+          press(innermost(el));
+          let last = null;
+          let same = 0;
+          const t0 = Date.now();
+          while (Date.now() - t0 < 20_000 && !stopped) {
+            await sleep(500);
+            const r = readPage();
+            if (!r.payload) continue;
+            const sig = sigOf(r.payload);
+            const on = trendOn();
+            const tabOk = on === null || on === toTrend;
+            if (tabOk && sig !== sig0 && sig === last) return r.payload;
+            // The page marks the tab as selected but the list stayed the same for 8 s: take it.
+            same = on === toTrend && sig === sig0 ? same + 1 : 0;
+            if (same >= 16) return r.payload;
+            last = sig;
+          }
+          return null;
+        };
         let n = 0;
         for (const name of chosen) {
           if (stopped || win.closed) break;
           // A short pause between categories: switching fast makes TikTok One answer with errors.
           if (n++) await sleep(1200);
           const knownErrors = errorCodes();
+          const isTrend = name === TRENDING;
           say({ type: 'status', category: name, state: 'switching' });
           let payload;
-          if (sameName(name, onScreen)) {
-            payload = readPage().payload || start.payload;
-          } else {
-            menu = readPage().menu || menu;
-            const problem = await choose(menu, name, onScreen);
-            if (problem) {
-              say({ type: 'fail', category: name, error: problem, debug: debug(menu, { wanted: name }) });
-              continue;
-            }
-            // Wait for the menu to show the new category and the list to change, then for it to settle.
-            let last = null;
-            let same = 0;
-            const t0 = Date.now();
-            while (Date.now() - t0 < 25_000 && !stopped) {
-              await sleep(500);
-              const r = readPage();
-              if (!r.payload) continue;
-              const sig = sigOf(r.payload);
-              const menuOk = sameName(r.payload.audience, name);
-              if (menuOk && sig !== prev && sig === last) { payload = r.payload; break; }
-              same = menuOk && sig === prev ? same + 1 : 0;
-              // The menu changed but the list stayed the same for 8 s: take it, flagged.
-              if (same >= 16) { payload = { ...r.payload, sameAsBefore: true }; break; }
-              last = sig;
-            }
+          if (isTrend) {
+            // The trending-topics tab: the same list whatever the category, so it is pulled once.
+            payload = onTrend ? readPage().payload : await switchTab(true);
             if (!payload) {
-              const r = readPage();
-              say({ type: 'fail', category: name, error: sameName(r.payload?.audience, name) ? 'The list didn\'t load in 25 seconds.' : `The menu didn't change to "${name}".`, debug: debug(r.menu || menu, { wanted: name, menuNow: r.payload?.audience }) });
+              say({ type: 'fail', category: name, error: 'The "trending topics on TikTok" tab didn\'t open or its list didn\'t load in 20 seconds.' });
               continue;
             }
-            onScreen = name;
+            onTrend = true;
+          } else {
+            // Categories are read on the first tab: go back to it if the trending tab is on screen.
+            if (onTrend) {
+              const back = await switchTab(false);
+              if (!back) {
+                say({ type: 'fail', category: name, error: 'Couldn\'t go back to the "Audiences interested in …" tab.' });
+                continue;
+              }
+              onTrend = false;
+              prev = sigOf(back);
+              if (sameName(name, onScreen)) payload = back;
+            }
+            if (payload) {
+              // (just read, above)
+            } else if (sameName(name, onScreen)) {
+              payload = readPage().payload || start.payload;
+            } else {
+              menu = readPage().menu || menu;
+              const problem = await choose(menu, name, onScreen);
+              if (problem) {
+                say({ type: 'fail', category: name, error: problem, debug: debug(menu, { wanted: name }) });
+                continue;
+              }
+              // Wait for the menu to show the new category and the list to change, then for it to settle.
+              let last = null;
+              let same = 0;
+              const t0 = Date.now();
+              while (Date.now() - t0 < 25_000 && !stopped) {
+                await sleep(500);
+                const r = readPage();
+                if (!r.payload) continue;
+                const sig = sigOf(r.payload);
+                const menuOk = sameName(r.payload.audience, name);
+                if (menuOk && sig !== prev && sig === last) { payload = r.payload; break; }
+                same = menuOk && sig === prev ? same + 1 : 0;
+                // The menu changed but the list stayed the same for 8 s: take it, flagged.
+                if (same >= 16) { payload = { ...r.payload, sameAsBefore: true }; break; }
+                last = sig;
+              }
+              if (!payload) {
+                const r = readPage();
+                say({ type: 'fail', category: name, error: sameName(r.payload?.audience, name) ? 'The list didn\'t load in 25 seconds.' : `The menu didn't change to "${name}".`, debug: debug(r.menu || menu, { wanted: name, menuNow: r.payload?.audience }) });
+                continue;
+              }
+              onScreen = name;
+            }
           }
           // The videos beside the list can come in later than the list: when the page has them, wait for them
           // (up to 12 s), with them in view so their pictures load.
@@ -744,7 +830,7 @@
             while (Date.now() - t1 < 12_000 && !stopped) {
               await sleep(600);
               const r = readPage();
-              if (!r.payload || !sameName(r.payload.audience, name)) continue;
+              if (!r.payload || (!isTrend && !sameName(r.payload.audience, name))) continue;
               const n = videoCount(r.payload);
               if (n >= 2 && n === lastCount) { payload = r.payload; break; }
               lastCount = n;
@@ -758,13 +844,15 @@
           }
           prev = sigOf(payload);
           payload = await moreKeywords(payload, name);
-          say({ type: 'list', category: name, payload: { ...payload, audience: name } });
+          // The trending tab's list is saved as its own tag; a category's never counts as the trending tab.
+          say({ type: 'list', category: name, payload: { ...payload, audience: isTrend ? onScreen : name, scope: isTrend ? 'trending' : '' } });
         }
-        // Put the menu back where it was.
-        if (!sameName(onScreen, current) && !win.closed) {
+        // Put the menu and the tab back where they were.
+        if (!sameName(onScreen, startCat) && !win.closed) {
           menu = readPage().menu || menu;
-          await choose(menu, current, onScreen);
+          await choose(menu, startCat, onScreen);
         }
+        if (onTrend !== startTrend && !win.closed) await switchTab(startTrend);
         if (shownCategories(menu).length >= 3) closeMenu();
         say({ type: 'done' });
       } catch (err) {

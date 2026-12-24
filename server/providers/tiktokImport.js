@@ -9,7 +9,7 @@ import { lastLogged } from '../dayLog.js';
 // topics: TikTok One's User insight list. Kept apart from hashtags so importing one page doesn't replace the other.
 export const IMPORT_TYPES = ['hashtags', 'topics', 'songs', 'creators', 'videos'];
 // The bookmark's current version (its `v`). Older bookmarks still import; the import page asks to replace them.
-export const BOOKMARK_VERSION = 18;
+export const BOOKMARK_VERSION = 19;
 const MAX_CARDS = 200;
 // Pulls stack up to this many items per tag (untagged pulls count as one more tag), so one busy category
 // can't push another out. Untagged pulls last until the next day; each tag keeps its newest pull for a week.
@@ -31,6 +31,8 @@ export const CATEGORIES = [
   'Financial Services', 'Food & Beverage', 'Games', 'Health', 'Home Improvement', 'Household Products', 'Life Services',
   'News & Entertainment', 'Pets', 'Sports & Outdoor', 'Tech & Electronics', 'Travel', 'Vehicle & Transportation',
 ];
+// TikTok One's "Audiences interested in trending topics on TikTok" tab: one list whatever the category, kept as this tag.
+export const TRENDING_TAG = 'Trending on TikTok';
 const PLACEHOLDER = /^(industry|industries|categor(y|ies)|interests?|age|gender|language|region|country|all|none|please (enter|select).*)$/i;
 /** A tag typed or picked by hand: short text, or null for none. */
 export const cleanTag = (v) => (typeof v === 'string' && v.replace(/\s+/g, ' ').trim().slice(0, 40)) || null;
@@ -85,6 +87,8 @@ export function sanitizePayload(body) {
     filters: [...new Set(strList(p.filters, 16, (s) => str(s, 60).replace(/\s+/g, ' ').trim()))],
     // The first "Select an audience" menu on TikTok One, e.g. "News & Entertainment". Bookmark v5+.
     audience: str(p.audience, 60).replace(/\s+/g, ' ').trim(),
+    // 'trending': the list is TikTok One's "trending topics on TikTok" tab, not the category's. Bookmark v19+.
+    ...(p.scope === 'trending' ? { scope: 'trending' } : {}),
     // When the bookmark couldn't find the category box: that part of the page, kept for fixing. Bookmark v13+.
     ...(p.audienceHtml ? { audienceHtml: str(p.audienceHtml, 8000) } : {}),
     // When TikTok One showed videos but none could be read: that part of the page, kept for fixing. Bookmark v15+.
@@ -94,6 +98,7 @@ export function sanitizePayload(body) {
 
 /** The pull's tag: a known TikTok One category among the picked filters, else the audience menu's text, else null. */
 export function tagOf(payload) {
+  if (payload.scope === 'trending') return TRENDING_TAG;
   const regions = Object.values(REGION_NAMES).map((r) => r.toLowerCase());
   for (const c of [payload.audience, ...(payload.filters || [])].filter(Boolean)) {
     const known = CATEGORIES.find((k) => k.toLowerCase() === c.toLowerCase());

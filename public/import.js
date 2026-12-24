@@ -187,6 +187,8 @@ async function postJson(url, body) {
   }
 }
 const PICK_KEY = 'socialPulsePullPick';
+// TikTok One's "Audiences interested in trending topics on TikTok" tab: offered once, after the categories.
+const TRENDING = 'Trending on TikTok';
 let batch = null;
 function batchMode() {
   $('#result').hidden = true;
@@ -203,7 +205,7 @@ async function onBatchMessage(e) {
   if (m.type === 'hello') {
     e.source.postMessage({ sp: 1, type: 'hi' }, e.origin);
     if (batch) return;
-    batch = { tell: (msg) => e.source.postMessage({ sp: 1, ...msg }, e.origin), options: m.options || [], current: m.current || '', rows: new Map(), saving: Promise.resolve(), ok: 0, total: 0 };
+    batch = { tell: (msg) => e.source.postMessage({ sp: 1, ...msg }, e.origin), options: [...(m.options || []), ...(m.trending && m.options?.length ? [TRENDING] : [])], current: m.current || '', rows: new Map(), saving: Promise.resolve(), ok: 0, total: 0 };
     if (m.debug) showDebug(m.debug);
     $('#bMsg').textContent = 'Reading which categories you pulled before…';
     const r = await postJson('/api/import/tiktok/remembered', {});
@@ -240,7 +242,9 @@ function showPick(error) {
   const before = options.filter((o) => pulledAt(o));
   const lower = (a) => a.map((x) => x.toLowerCase());
   const ticked = new Set(lower(saved.length ? saved : before.length ? before : [current]));
-  $('#bList').innerHTML = options.map((o) => `<label><input type="checkbox" value="${esc(o)}"${ticked.has(o.toLowerCase()) ? ' checked' : ''}><span>${esc(o)}${o === current ? ' <small>(on screen)</small>' : ''}<br><small>${pulledAt(o) ? `last pulled ${esc(dayOf(pulledAt(o)))}` : 'never pulled'}</small></span></label>`).join('');
+  // The trending tab is new to lists saved before it was offered: ticked until it has been pulled once.
+  if (options.includes(TRENDING) && !pulledAt(TRENDING)) ticked.add(TRENDING.toLowerCase());
+  $('#bList').innerHTML = options.map((o) => `<label><input type="checkbox" value="${esc(o)}"${ticked.has(o.toLowerCase()) ? ' checked' : ''}><span>${o === TRENDING ? '📈 Trending topics on TikTok <small>(the second tab, same for every category)</small>' : esc(o)}${o === current ? ' <small>(on screen)</small>' : ''}<br><small>${pulledAt(o) ? `last pulled ${esc(dayOf(pulledAt(o)))}` : 'never pulled'}</small></span></label>`).join('');
   $('#bMsg').textContent = before.length
     ? `Ticked: the categories you chose last time (or pulled before). Change them if you like.${error ? ` ${error}` : ''}`
     : `Tick the categories to pull. Next time they're remembered.${error ? ` ${error}` : ''}`;
@@ -277,7 +281,8 @@ function go() {
   if (!list.length || !batch) return;
   try { localStorage.setItem(PICK_KEY, JSON.stringify(list)); } catch {}
   // The one on screen first: it needs no switching.
-  const order = [...list.filter((x) => x === batch.current), ...list.filter((x) => x !== batch.current)];
+  // The trending tab last (unless it is on screen), so the categories are read on the first tab without switching back.
+  const order = [...list.filter((x) => x === batch.current), ...list.filter((x) => x !== batch.current && x !== TRENDING), ...list.filter((x) => x === TRENDING && x !== batch.current)];
   startProgress(order);
   batch.tell({ type: 'pull', categories: order });
 }
