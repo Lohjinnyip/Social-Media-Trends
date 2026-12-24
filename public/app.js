@@ -284,7 +284,7 @@ function isFollowed(v) {
     const keys = new Set((f[v.platform] || []).map(apAccountKey));
     return [v.author?.handle, v.author?.url, v.source?.startsWith('@') ? v.source : null].some((x) => x && keys.has(apAccountKey(x)));
   }
-  if (v.platform === 'youtube') return !!v.followed || (f.youtube || []).some((c) => c.id === ytChannel(v));
+  if (v.platform === 'youtube') return (f.youtube || []).some((c) => c.id === ytChannel(v));
   if (v.platform === 'tiktok') {
     const h = String(v.author?.handle || '').toLowerCase();
     return (f.tiktok || []).some((c) => c.handle === h || v.tags?.includes(`@${c.handle}`));
@@ -315,13 +315,12 @@ document.addEventListener('click', async (e) => {
   // Instagram and Facebook follows are the ⚙ Apify lists: one stray click shouldn't take an account out of them.
   if (!on && (t.platform === 'instagram' || t.platform === 'facebook')
     && !confirm(`Stop following ${who}?\n\nIt is taken out of your ⚙ Apify ${t.platform === 'instagram' ? 'Instagram accounts' : 'Facebook pages'}, so the next pulls no longer bring its posts.`)) return;
-  b.disabled = true;
-  const r = await postWithPassword('/api/follow', { ...t, on }, on ? 'Follow' : 'Unfollow');
-  b.disabled = false;
-  if (r?.cancelled) return;
-  if (!r || r.error) return toast(r?.error || 'Could not reach server');
-  state.follows = r.follows;
-  // The videos update that follows (YouTube reads the channel's uploads) shouldn't cover this message.
+  if (followBusy) return;
+  followBusy = true;
+  // Shown at once (the server takes a second to answer), and put back if it says no.
+  const before = state.follows;
+  state.follows = withFollow(follows(), t, on);
+  // The videos update that follows (YouTube reads the channel's uploads) shouldn't cover the message.
   quietUntil = Date.now() + 15_000;
   render();
   toast(!on ? `Stopped following ${who}.` : {
@@ -330,7 +329,23 @@ document.addEventListener('click', async (e) => {
     youtube: `Following ${who}: their newest uploads show in a minute. Pick ⭐ Followed in the 🏷 menu to see only them.`,
     tiktok: `Following ${who}. To pull their videos, open their TikTok page and click the 📥 bookmark there.`,
   }[t.platform]);
+  const r = await postWithPassword('/api/follow', { ...t, on }, on ? 'Follow' : 'Unfollow').finally(() => (followBusy = false));
+  if (r?.ok) state.follows = r.follows;
+  else {
+    state.follows = before;
+    if (!r?.cancelled) toast(r?.error || 'Could not reach server');
+  }
+  render();
 });
+let followBusy = false;
+/** The follows with one creator added or taken out, as the server will have them. */
+function withFollow(f, t, on) {
+  const key = { instagram: apAccountKey, facebook: apAccountKey, youtube: (c) => c.id, tiktok: (c) => c.handle }[t.platform];
+  const id = t.platform === 'instagram' || t.platform === 'facebook' ? apAccountKey(t.id) : t.id;
+  const rest = (f[t.platform] || []).filter((x) => key(x) !== id);
+  const entry = { instagram: t.id, facebook: t.id, youtube: { id: t.id, name: t.name }, tiktok: { handle: t.id, name: t.name, at: null } }[t.platform];
+  return { ...f, [t.platform]: on ? [...rest, entry] : rest };
+}
 
 function renderStatus() {
   $('#status').innerHTML = ['tiktok', 'instagram', 'facebook', 'youtube', 'tiktokTrends'].map(statusChip).join('') + importChip() + ['searchTrends', 'news'].map(statusChip).join('');
