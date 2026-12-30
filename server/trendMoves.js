@@ -32,6 +32,26 @@ function byTag(items) {
  */
 export function createTrendMoves(backup, getState, onChange) {
   let result = { items: {}, groups: {}, dropped: {} };
+  // Archived days cut down to what's compared (a whole day is megabytes): raw → Promise<{ type: { importedAt, items } }>.
+  const slim = new Map();
+  const SLIM_DAYS = 10;
+  function readSlim(raw) {
+    if (!slim.has(raw)) {
+      const p = backup.readArchived(raw, { keep: false }).then((saved) => {
+        const out = {};
+        for (const type of MOVE_TYPES) {
+          const l = saved?.state?.[type];
+          if (!l?.items?.length) continue;
+          out[type] = { importedAt: l.importedAt, items: l.items.map((it) => ({ name: it.name, title: it.title, author: it.author, id: it.id, tag: it.tag, pulledAt: it.pulledAt })) };
+        }
+        return out;
+      });
+      slim.set(raw, p);
+      p.catch(() => slim.delete(raw));
+      if (slim.size > SLIM_DAYS) slim.delete(slim.keys().next().value);
+    }
+    return slim.get(raw);
+  }
   let timer = null;
   let running = null;
   let again = false;
@@ -52,8 +72,7 @@ export function createTrendMoves(backup, getState, onChange) {
         for (const d of days) {
           if (d.day >= day) continue;
           if (dayGap(d.day, day) > LOOKBACK_DAYS) break;
-          const saved = await backup.readArchived(d.raw);
-          const prevList = saved?.state?.[type];
+          const prevList = (await readSlim(d.raw))?.[type];
           const prev = (prevList?.items || []).filter((it) => tagOfItem(it) === tag && (it.pulledAt || prevList.importedAt || '') < firstAt);
           if (!prev.length) continue;
           base = prev;

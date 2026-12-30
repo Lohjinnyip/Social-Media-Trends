@@ -82,7 +82,8 @@ export function createHistory(backup, getState) {
     const now = today();
     const from = shiftDay(now, -(n - 1));
     const archived = (await archivedDays()).filter((d) => d.day < now && d.day >= from);
-    await inPool(archived.filter((d) => !digests.has(d.raw)), 3, async (d) => {
+    // One day at a time: each is megabytes while it's read (Render's free plan has 512 MB).
+    await inPool(archived.filter((d) => !digests.has(d.raw)), 1, async (d) => {
       const p = backup.readArchived(d.raw, { keep: false }).then((saved) => digest(saved?.state, d.day));
       digests.set(d.raw, p);
       await p.catch(() => digests.delete(d.raw));

@@ -25,6 +25,9 @@ const SAVED_FILE = 'saved.json';
 let sharp = null;
 try {
   sharp = (await import('sharp')).default;
+  // Render's free plan has 512 MB: no cache of decoded pictures, and one picture worked on at a time.
+  sharp.cache(false);
+  sharp.concurrency(1);
 } catch (e) {
   console.error('[pictures] the sharp package could not load, so card pictures are not kept:', e.message);
 }
