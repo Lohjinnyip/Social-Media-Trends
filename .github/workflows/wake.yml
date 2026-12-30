@@ -1,7 +1,9 @@
 # Wakes the dashboard on Render's free plan in the morning. It sleeps overnight (1 am to 7 am Malaysia time),
 # and a sleeping server can't wake itself. Once awake, it keeps itself awake until 1 am (see KEEP_AWAKE_HOURS).
 # GitHub's times are UTC: 23:07 UTC is 7:07 am in Malaysia, 00:07 UTC is 8:07 am (a second try before the 9 am pulls).
-# Only /healthz is visited: it answers "ok" and shows nothing else. The site itself still needs its sign-in.
+# GitHub often starts these hours late. Only /healthz is visited: it answers "ok" and how long the server has
+# been up, nothing else. The site itself still needs its sign-in.
+# Each try that doesn't answer "ok" is noted (HTTP code and the start of the answer) on the run's page.
 name: Wake the site
 on:
   schedule:
@@ -12,7 +14,16 @@ permissions: {}
 jobs:
   wake:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
-      - name: Visit /healthz until it answers (starting takes 30-50 seconds)
-        run: curl --silent --show-error --fail --retry 6 --retry-delay 20 --retry-all-errors --max-time 90 https://social-media-trends.onrender.com/healthz
+      - name: Visit /healthz until it answers (waking takes from 30 seconds to a few minutes)
+        run: |
+          for i in $(seq 1 24); do
+            rm -f body.txt
+            code=$(curl --silent --output body.txt --write-out '%{http_code}' --max-time 90 https://social-media-trends.onrender.com/healthz || true)
+            if [ "$code" = "200" ]; then echo "::notice::Awake after try $i: $(head -c 60 body.txt)"; exit 0; fi
+            echo "::warning::Try $i: HTTP ${code:-none} $(head -c 120 body.txt 2>/dev/null | tr -s '\r\n\t' '   ')"
+            sleep 25
+          done
+          echo "::error::Not awake after 24 tries (about 10 minutes)"
+          exit 1

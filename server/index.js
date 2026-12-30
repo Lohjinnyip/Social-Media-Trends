@@ -518,7 +518,8 @@ async function sendJson(req, res, obj) {
 const app = express();
 // Render's proxy says whether the visit was over HTTPS (for the sign-in cookie's Secure flag).
 app.set('trust proxy', true);
-app.get('/healthz', (_req, res) => res.type('text').send('ok'));
+// 'ok', and how long this server has been up (a wake that failed, or a restart, shows there).
+app.get('/healthz', (_req, res) => res.type('text').send(`ok · up ${Math.round(process.uptime() / 60)} min`));
 // Everything below needs a sign-in, except the sign-in page itself and the bookmark's import page.
 app.use(auth.gate);
 app.post('/api/login', express.json({ limit: '2kb' }), auth.login);
