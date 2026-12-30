@@ -4,6 +4,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import zlib from 'node:zlib';
+import v8 from 'node:v8';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -519,7 +520,11 @@ const app = express();
 // Render's proxy says whether the visit was over HTTPS (for the sign-in cookie's Secure flag).
 app.set('trust proxy', true);
 // 'ok', how long this server has been up (a wake that failed, or a restart, shows there) and its memory (512 MB on Render's free plan).
-app.get('/healthz', (_req, res) => res.type('text').send(`ok · up ${Math.round(process.uptime() / 60)} min · ${Math.round(process.memoryUsage.rss() / 1e6)} MB`));
+app.get('/healthz', (_req, res) => {
+  const m = process.memoryUsage(), mb = (n) => Math.round(n / 1e6);
+  // Total first (the wake job notes the start of this line); then what it is made of, to see what a crash would come from.
+  res.type('text').send(`ok · up ${Math.round(process.uptime() / 60)} min · ${mb(m.rss)} MB · heap ${mb(m.heapUsed)}/${mb(v8.getHeapStatistics().heap_size_limit)} MB · outside heap ${mb(m.external)} MB`);
+});
 // Everything below needs a sign-in, except the sign-in page itself and the bookmark's import page.
 app.use(auth.gate);
 app.post('/api/login', express.json({ limit: '2kb' }), auth.login);
