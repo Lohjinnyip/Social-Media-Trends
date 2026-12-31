@@ -36,8 +36,14 @@ export const TRENDING_TAG = 'Trending on TikTok';
 const PLACEHOLDER = /^(industry|industries|categor(y|ies)|interests?|age|gender|language|region|country|all|none|please (enter|select).*)$/i;
 /** A tag typed or picked by hand: short text, or null for none. */
 export const cleanTag = (v) => (typeof v === 'string' && v.replace(/\s+/g, ' ').trim().slice(0, 40)) || null;
-/** The Malaysia calendar day of a time, e.g. "2026-12-17". */
-export const myDay = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
+/** The Malaysia calendar day of a time, e.g. "2026-12-17". Malaysia is UTC+8 all year (no summer time), so this is
+ * plain arithmetic: toLocaleDateString with a time zone builds a new formatter outside the JS heap on every call,
+ * and history calls this for every item of every archived day (100+ MB at once on Render's 512 MB). */
+const MY_OFFSET_MS = 8 * 3600_000;
+export const myDay = (iso) => {
+  const t = new Date(iso).getTime();
+  return Number.isNaN(t) ? 'Invalid Date' : new Date(t + MY_OFFSET_MS).toISOString().slice(0, 10);
+};
 
 // ── Sanitising what the browser sent ────────────────────────────────
 const str = (v, max = 300) => (typeof v === 'string' ? v.slice(0, max) : '');
