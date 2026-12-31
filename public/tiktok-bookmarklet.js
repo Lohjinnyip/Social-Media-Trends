@@ -356,7 +356,7 @@
     const pageText = text(document.body).slice(0, 20000);
     const payload = {
       // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-      v: 21,
+      v: 22,
       filters,
       audience,
       // 'trending' when the list is TikTok One's "trending topics on TikTok" tab (saved as its own tag, not the category).
@@ -443,7 +443,7 @@
     if (!cards.length) return alert(`No videos of @${creatorPage} found on this page. Wait for the videos to show (scroll down a little), then click the bookmark again.`);
     const shownName = (document.querySelector('[data-e2e="user-subtitle"]')?.textContent || '').trim();
     sendOne({
-      v: 21,
+      v: 22,
       pageUrl: `https://www.tiktok.com/@${handle}`,
       pageTitle: document.title,
       capturedAt: new Date().toISOString(),
@@ -809,6 +809,8 @@
         while (!chosen && !stopped && !win.closed) await sleep(250);
         if (!chosen?.length) return;
         let prev = sigOf(start.payload);
+        // The videos beside the last list read (to spot old ones still on show after an error).
+        let prevVids = vidSig(start.payload);
         // The category in the menu now, and whether the trending-topics tab is the one on screen.
         let onScreen = startCat;
         let onTrend = startTrend;
@@ -926,11 +928,25 @@
             }
           }
           if ([...errorCodes()].some((c) => !knownErrors.has(c))) {
-            say({ type: 'fail', category: name, error: 'TikTok One showed "A system error occurred" while loading it, so it wasn\'t saved (your earlier pull is kept). Pull it again in a minute.' });
-            await sleep(3000);
-            continue;
+            // TikTok One's error is often about one part of the page only (some categories show it every time).
+            // The list is still kept when it is this category's own: it changed from the one before and holds
+            // a fair number of topics. Videos still the same as the last list's are old ones: they are left out.
+            await sleep(2000);
+            const r = readPage().payload;
+            if (r && (isTrend || sameName(r.audience, name)) && sigOf(r) === sigOf(payload)) payload = { ...r, sameAsBefore: payload.sameAsBefore };
+            const own = !payload.sameAsBefore && sigOf(payload) !== prev && (payload.cards?.length || 0) >= 5;
+            if (!own) {
+              const errAt = (document.body.innerText || '').search(/system error occur/i);
+              say({ type: 'fail', category: name, error: 'TikTok One showed "A system error occurred" while loading it, so it wasn\'t saved (your earlier pull is kept). Pull it again in a minute.',
+                debug: debug(readPage().menu || menu, { wanted: name, menuNow: payload.audience, topics: payload.cards?.length || 0, sameAsBefore: !!payload.sameAsBefore, changed: sigOf(payload) !== prev,
+                  videos: videoCount(payload), firstTopics: (payload.cards || []).slice(0, 3).map((c) => c.lines.join(' | ')), errorText: errAt < 0 ? '' : document.body.innerText.slice(Math.max(0, errAt - 150), errAt + 250) }) });
+              await sleep(3000);
+              continue;
+            }
+            if (!vidSig(payload) || vidSig(payload) === prevVids) payload = { ...payload, extraCards: [] };
           }
           prev = sigOf(payload);
+          prevVids = vidSig(payload) || prevVids;
           payload = await moreKeywords(payload, name);
           // The trending tab's list is saved as its own tag; a category's never counts as the trending tab.
           say({ type: 'list', category: name, payload: { ...payload, audience: isTrend ? onScreen : name, scope: isTrend ? 'trending' : '' } });
