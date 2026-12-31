@@ -356,7 +356,7 @@
     const pageText = text(document.body).slice(0, 20000);
     const payload = {
       // Bookmark version: keep equal to BOOKMARK_VERSION in server/providers/tiktokImport.js.
-      v: 20,
+      v: 21,
       filters,
       audience,
       // 'trending' when the list is TikTok One's "trending topics on TikTok" tab (saved as its own tag, not the category).
@@ -443,7 +443,7 @@
     if (!cards.length) return alert(`No videos of @${creatorPage} found on this page. Wait for the videos to show (scroll down a little), then click the bookmark again.`);
     const shownName = (document.querySelector('[data-e2e="user-subtitle"]')?.textContent || '').trim();
     sendOne({
-      v: 20,
+      v: 21,
       pageUrl: `https://www.tiktok.com/@${handle}`,
       pageTitle: document.title,
       capturedAt: new Date().toISOString(),
@@ -569,14 +569,21 @@
       for (const t of menuTargets(menu)) {
         lastTried.push(named(t));
         press(t);
-        for (let i = 0; i < 14; i++) {
+        // Open when category names show up. Other new texts are not enough: when TikTok One shows an error it
+        // draws the page afresh, and its texts ("Expand", "Related content" …) count as new too.
+        for (let i = 0; i < 20; i++) {
           await sleep(150);
           const now = newChoices(menu, before);
-          if (now.length >= 2) return found(now);
+          if (now.filter((el) => isCategory(label(el))).length >= 2) return found(now);
         }
         // Open after all, with its choices there before the press (it didn't close): use them.
         const open = shownCategories(menu);
         if (open.length >= 3) return found(open);
+        // A menu of names not known as categories: only from a layer that wasn't on the page before the press,
+        // with texts that weren't there either (page parts drawn afresh are not a menu).
+        const other = newChoices(menu, before);
+        const hadText = new Set([...before].map(label));
+        if (other.length >= 2 && !layers.has(layerOf(other[0])) && other.filter((el) => !hadText.has(label(el))).length >= 2) return found(other);
         // Nothing usable opened: keep what did show up for "Details for fixing", and shut it before pressing
         // elsewhere (a second press could close a menu that did open).
         const appeared = textEls(menu).filter((el) => !before.has(el));
@@ -866,7 +873,13 @@
               payload = readPage().payload || start.payload;
             } else {
               menu = readPage().menu || menu;
-              const problem = await choose(menu, name, onScreen);
+              let problem = await choose(menu, name, onScreen);
+              // Once more after a pause (an error box from TikTok One can get in the way of the first try).
+              if (problem && !stopped) {
+                await sleep(2000);
+                menu = readPage().menu || menu;
+                problem = await choose(menu, name, onScreen);
+              }
               if (problem) {
                 say({ type: 'fail', category: name, error: problem, debug: debug(menu, { wanted: name }) });
                 continue;
