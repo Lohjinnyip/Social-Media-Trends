@@ -365,6 +365,15 @@ function parseVideo(card, read) {
 
 const PARSERS = { hashtags: parseHashtag, topics: parseHashtag, songs: parseSong, creators: parseCreator, videos: parseVideo };
 
+// TikTok One's filter menus (region, language, age, gender): the bookmark can read one as "the list" when the
+// topic list itself is empty or still loading ("Selected, Malaysia, English, Malay, Indonesian …").
+const FILTER_WORD = /^(selected|all|any|none|malaysia|singapore|indonesia|thailand|philippines|vietnam|brunei|english|malay|bahasa( melayu| indonesia)?|indonesian|vietnamese|thai|chinese|mandarin|tagalog|filipino|japanese|korean|arabic|tamil|age|gender|male|female|language|region|country|\d{2}\s*[-–]\s*\d{2}|\d{2}\s*\+)$/i;
+/** True when most names are filter choices, not topics (one "malaysia" topic among real ones is fine). */
+export function looksLikeFilterMenu(names) {
+  const n = names.map((x) => String(x || '').trim()).filter(Boolean);
+  return n.length > 0 && n.filter((x) => FILTER_WORD.test(x)).length >= Math.max(2, n.length * 0.5);
+}
+
 /** Creative Center sections that are not trend lists (ads, keywords, products). */
 export function nonTrendPage(pageUrl) {
   const u = (pageUrl || '').toLowerCase();
@@ -477,12 +486,26 @@ export function createImportStore(file, backup = null) {
     if (added) console.log(`[tiktok import] added ${added} earlier day(s) to the monthly archive`);
   }
   const migrate = (st) => {
+    let changed = false;
     if (st?.hashtags && !st.topics && /user-insight/i.test(st.hashtags.pageUrl || '')) {
       st.topics = st.hashtags;
       delete st.hashtags;
-      return true;
+      changed = true;
     }
-    return false;
+    // A category whose saved "topics" are a filter menu's choices (read before that check existed): taken out.
+    for (const type of ['topics', 'hashtags']) {
+      const l = st?.[type];
+      if (!l?.items?.length) continue;
+      const byTag = new Map();
+      for (const it of l.items) byTag.set(it.tag || '', [...(byTag.get(it.tag || '') || []), it.name || it.title]);
+      const bad = new Set([...byTag].filter(([, names]) => looksLikeFilterMenu(names)).map(([tag]) => tag));
+      if (!bad.size) continue;
+      l.items = l.items.filter((it) => !bad.has(it.tag || '')).map((it, i) => ({ ...it, rank: i + 1 }));
+      if (l.pulls) l.pulls = livePulls(l.pulls, l.items);
+      console.log(`[tiktok import] took out ${type} that were a filter menu's choices: ${[...bad].join(', ') || '(no tag)'}`);
+      changed = true;
+    }
+    return changed;
   };
   // The latest change: an import, a paid source's result, the Apify settings or the day's videos (all are in the backup).
   const newest = (st) => Math.max(0, ...IMPORT_TYPES.map((t) => Date.parse(st?.[t]?.importedAt) || 0),

@@ -22,7 +22,7 @@ import { apifyUsage } from './providers/apify.js';
 import { pullDays } from './pullDays.js';
 import { createGistBackup } from './providers/gistBackup.js';
 import { createPictures, PIC_ID } from './pictures.js';
-import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLikeVideos, isShown, IMPORT_TYPES, BOOKMARK_VERSION, myDay, tagOf, cleanTag, CATEGORIES } from './providers/tiktokImport.js';
+import { createImportStore, sanitizePayload, detectType, nonTrendPage, looksLikeVideos, looksLikeFilterMenu, parseImport, isShown, IMPORT_TYPES, BOOKMARK_VERSION, myDay, tagOf, cleanTag, CATEGORIES } from './providers/tiktokImport.js';
 import { scoreVideo, accountKey } from './providers/util.js';
 import { createTrendMoves, MOVE_TYPES, itemKey } from './trendMoves.js';
 import { createHistory } from './history.js';
@@ -634,6 +634,10 @@ app.post('/api/import/tiktok', express.json({ limit: '2mb' }), requireRefreshPas
   const type = IMPORT_TYPES.includes(req.body?.type) ? req.body.type : detected;
   if (!type) {
     return res.status(422).json({ needsType: true, error: "Couldn't tell which list this is, so nothing was saved yet. Choose the list type above and press \"Save as this type\"." });
+  }
+  // TikTok One's region or language menu read in place of an empty (or still loading) topic list.
+  if ((type === 'topics' || type === 'hashtags') && looksLikeFilterMenu(parseImport(payload, type).items.map((it) => it.name || it.title))) {
+    return res.status(422).json({ error: 'That was TikTok One\'s region or language menu, not the topic list (the list was empty or still loading), so nothing was saved and your earlier pull is kept. Pull it again in a minute.' });
   }
   // A list of bare names and numbers (no pictures, links or players) can't be videos or songs.
   if ((type === 'videos' || type === 'songs') && !payload.cards.some((c) => c.images.length || c.links.length || c.frames.length)) {
